@@ -328,6 +328,86 @@ class TestManagerCommandRouting:
         entity.async_set_percentage.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_route_command_rgb_set(self):
+        """Test that rgb_set payloads become rgb_color kwargs."""
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        await manager._route_command(entity, "rgb_set", "255,0,128")
+
+        entity.async_turn_on.assert_called_once_with(rgb_color=(255, 0, 128))
+
+    @pytest.mark.asyncio
+    async def test_route_command_rgbw_set(self):
+        """Test that rgbw_set payloads keep all four channels."""
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        await manager._route_command(entity, "rgbw_set", "255,0,128,64")
+
+        entity.async_turn_on.assert_called_once_with(rgbw_color=(255, 0, 128, 64))
+
+    @pytest.mark.asyncio
+    async def test_route_command_rgb_set_invalid_payload(self):
+        """Malformed or out-of-range colour payloads are ignored."""
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        for payload in ("", "255,0", "255,0,0,0", "red,green,blue", "300,0,0"):
+            await manager._route_command(entity, "rgb_set", payload)
+
+        entity.async_turn_on.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_route_command_color_temp_set_kelvin(self):
+        """color_temp_set carries Kelvin from HA's basic MQTT light schema."""
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        await manager._route_command(entity, "color_temp_set", "2700")
+
+        entity.async_turn_on.assert_called_once_with(color_temp_kelvin=2700)
+
+    @pytest.mark.asyncio
+    async def test_route_command_color_temp_set_empty_payload(self):
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        await manager._route_command(entity, "color_temp_set", "")
+
+        entity.async_turn_on.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_route_command_brightness_set_empty_payload(self):
         """Test that empty payloads for brightness_set are ignored."""
         manager = self._create_manager()

@@ -65,12 +65,10 @@ media_player:
   - platform: template_media_player
     media_players:
       soloist:
-        # required field
-        global_template: "{# #}"
-
         name: Soloist
         unique_id: soloist
         icon: mdi:spotify
+        availability: "{{ has_value('sensor.soloist') }}"
 
         device_class: speaker
         state: "{{ states('sensor.soloist') }}"

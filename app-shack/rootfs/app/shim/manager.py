@@ -27,6 +27,33 @@ if TYPE_CHECKING:
 
 _LOGGER = get_logger(__name__)
 
+# Colour command topic -> (turn_on kwarg, expected channel count). HA's basic
+# MQTT light schema publishes a bare "r,g,b" style payload for these topics.
+COLOR_COMMAND_KWARGS: Dict[str, tuple] = {
+    "rgb_set": ("rgb_color", 3),
+    "rgbw_set": ("rgbw_color", 4),
+    "rgbww_set": ("rgbww_color", 5),
+}
+
+
+def parse_color_payload(payload: str, channel_count: int) -> Optional[tuple]:
+    """Parse an HA light colour payload ("r,g,b", "r,g,b,w", ...).
+
+    Returns None when the payload is empty, has the wrong number of channels,
+    or carries a value outside HA's 0..255 range.
+    """
+    if not payload:
+        return None
+    try:
+        channels = tuple(int(channel) for channel in payload.split(","))
+    except ValueError:
+        return None
+    if len(channels) != channel_count:
+        return None
+    if any(channel < 0 or channel > 255 for channel in channels):
+        return None
+    return channels
+
 
 class ShimManager:
     """Main manager for the HA shim."""
@@ -277,6 +304,10 @@ class ShimManager:
             ("homeassistant/+/+/preset_mode_set", self._on_entity_command),
             ("homeassistant/+/+/oscillation_set", self._on_entity_command),
             ("homeassistant/+/+/brightness_set", self._on_entity_command),
+            ("homeassistant/+/+/color_temp_set", self._on_entity_command),
+            ("homeassistant/+/+/rgb_set", self._on_entity_command),
+            ("homeassistant/+/+/rgbw_set", self._on_entity_command),
+            ("homeassistant/+/+/rgbww_set", self._on_entity_command),
             ("homeassistant/+/+/temperature_set", self._on_entity_command),
             ("homeassistant/+/+/mode_set", self._on_entity_command),
             (
@@ -490,6 +521,44 @@ class ShimManager:
                     await entity.async_turn_on(brightness=brightness)
                 elif hasattr(entity, "turn_on"):
                     entity.turn_on(brightness=brightness)
+                await self._refresh_entity_state(entity)
+
+            elif command_type == "color_temp_set":
+                # Light color temperature. HA's MQTT light publishes Kelvin
+                # (the shim advertises ``color_temp_kelvin``), which is also
+                # the keyword modern integrations read.
+                if not payload:
+                    _LOGGER.warning(
+                        f"Ignoring empty payload for color_temp_set on {entity.entity_id}"
+                    )
+                    return
+                try:
+                    kelvin = int(float(payload))
+                except ValueError:
+                    _LOGGER.warning(
+                        f"Invalid color temp payload for {entity.entity_id}: {payload!r}"
+                    )
+                    return
+                if hasattr(entity, "async_turn_on"):
+                    await entity.async_turn_on(color_temp_kelvin=kelvin)
+                elif hasattr(entity, "turn_on"):
+                    entity.turn_on(color_temp_kelvin=kelvin)
+                await self._refresh_entity_state(entity)
+
+            elif command_type in COLOR_COMMAND_KWARGS:
+                # Light colour. HA's basic MQTT schema sends "r,g,b", and
+                # "r,g,b,w" / "r,g,b,cw,ww" for the wider modes.
+                color_kwarg, channel_count = COLOR_COMMAND_KWARGS[command_type]
+                channels = parse_color_payload(payload, channel_count)
+                if channels is None:
+                    _LOGGER.warning(
+                        f"Invalid {command_type} payload for {entity.entity_id}: {payload!r}"
+                    )
+                    return
+                if hasattr(entity, "async_turn_on"):
+                    await entity.async_turn_on(**{color_kwarg: channels})
+                elif hasattr(entity, "turn_on"):
+                    entity.turn_on(**{color_kwarg: channels})
                 await self._refresh_entity_state(entity)
 
             elif command_type == "temperature_set":

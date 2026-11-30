@@ -16,7 +16,6 @@ from ..entity import (
     get_mqtt_safe_unique_id,
 )
 from ..frozen_dataclass_compat import FrozenOrThawed
-from ..frozen_dataclass_compat import FrozenOrThawed
 from ..logging import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -60,6 +59,8 @@ ATTR_COLOR_TEMP_KELVIN = "color_temp_kelvin"
 ATTR_EFFECT = "effect"
 ATTR_EFFECT_LIST = "effect_list"
 ATTR_HS_COLOR = "hs_color"
+ATTR_MIN_COLOR_TEMP_KELVIN = "min_color_temp_kelvin"
+ATTR_MAX_COLOR_TEMP_KELVIN = "max_color_temp_kelvin"
 ATTR_RGB_COLOR = "rgb_color"
 ATTR_RGBW_COLOR = "rgbw_color"
 ATTR_RGBWW_COLOR = "rgbww_color"
@@ -68,6 +69,22 @@ ATTR_WHITE_VALUE = "white_value"
 ATTR_WHITE = "white"
 ATTR_TRANSITION = "transition"
 ATTR_FLASH = "flash"
+
+# Kelvin bounds HA uses when an integration only speaks mireds
+# (homeassistant/components/light/const.py).
+DEFAULT_MIN_KELVIN = 2000  # 500 mireds
+DEFAULT_MAX_KELVIN = 6535  # 153 mireds
+
+# Color modes that carry no brightness control of their own.
+_NO_BRIGHTNESS_MODES = frozenset({ColorMode.ONOFF, ColorMode.UNKNOWN})
+
+
+def mired_to_kelvin(mireds: int) -> int:
+    """Convert a color temperature in mireds to Kelvin."""
+    if not mireds:
+        return 0
+    return round(1_000_000 / mireds)
+
 
 # Sentinel integrations put in an effect list to offer "no effect"
 # (homeassistant/components/light/const.py).
@@ -79,13 +96,16 @@ class LightEntity(ToggleEntity):
 
     _attr_brightness: Optional[int] = None
     _attr_color_mode: Optional[str] = None
-    _attr_color_temp: Optional[int] = None  # in mireds
+    _attr_color_temp: Optional[int] = None  # in mireds (legacy integrations)
+    _attr_color_temp_kelvin: Optional[int] = None
     _attr_effect: Optional[str] = None
     _attr_effect_list: Optional[List[str]] = None
     _attr_hs_color: Optional[Tuple[float, float]] = None
     _attr_is_on: bool = False
-    _attr_max_mireds: int = 500  # min K
-    _attr_min_mireds: int = 153  # max K
+    _attr_max_color_temp_kelvin: Optional[int] = None
+    _attr_max_mireds: int = 500  # warmest (2000 K)
+    _attr_min_color_temp_kelvin: Optional[int] = None
+    _attr_min_mireds: int = 153  # coldest (6536 K)
     _attr_rgb_color: Optional[Tuple[int, int, int]] = None
     _attr_rgbw_color: Optional[Tuple[int, int, int, int]] = None
     _attr_rgbww_color: Optional[Tuple[int, int, int, int, int]] = None
@@ -108,6 +128,33 @@ class LightEntity(ToggleEntity):
     def color_temp(self) -> Optional[int]:
         """Return the CT color value in mireds."""
         return self._attr_color_temp
+
+    @EntityAttribute
+    def color_temp_kelvin(self) -> Optional[int]:
+        """Return the CT color value in Kelvin.
+
+        Falls back to the mireds attribute so integrations that still set
+        ``_attr_color_temp`` (the deprecated HA surface) keep reporting.
+        """
+        if self._attr_color_temp_kelvin is not None:
+            return self._attr_color_temp_kelvin
+        if self._attr_color_temp is None:
+            return None
+        return mired_to_kelvin(self._attr_color_temp)
+
+    @EntityAttribute
+    def min_color_temp_kelvin(self) -> int:
+        """Return the warmest color_temp_kelvin that this light supports."""
+        if self._attr_min_color_temp_kelvin is not None:
+            return self._attr_min_color_temp_kelvin
+        return mired_to_kelvin(self._attr_max_mireds) or DEFAULT_MIN_KELVIN
+
+    @EntityAttribute
+    def max_color_temp_kelvin(self) -> int:
+        """Return the coldest color_temp_kelvin that this light supports."""
+        if self._attr_max_color_temp_kelvin is not None:
+            return self._attr_max_color_temp_kelvin
+        return mired_to_kelvin(self._attr_min_mireds) or DEFAULT_MAX_KELVIN
 
     @property
     def effect(self) -> Optional[str]:
@@ -169,6 +216,64 @@ class LightEntity(ToggleEntity):
         """Return the xy color value [float, float]."""
         return self._attr_xy_color
 
+    def _resolved_color_modes(self) -> set[ColorMode]:
+        """Return the entity's color modes, modern surface first.
+
+        HA 2026.10 moved brightness and colour capability off the deprecated
+        `supported_features` bitmask and onto `supported_color_modes`, so a
+        correct RGB light reports `supported_features == 0`. Only integrations
+        that never adopted color modes fall back to the old bits.
+        """
+        modes: set[ColorMode] = set()
+        for mode in self.supported_color_modes or ():
+            try:
+                modes.add(ColorMode(mode))
+            except ValueError:
+                _LOGGER.debug(
+                    f"Ignoring unknown color mode {mode!r} on {self.entity_id}"
+                )
+        if modes:
+            return modes
+
+        features = self.supported_features or 0
+        if features & SUPPORT_COLOR:
+            modes.add(ColorMode.RGB)
+        elif features & SUPPORT_COLOR_TEMP:
+            modes.add(ColorMode.COLOR_TEMP)
+        elif features & SUPPORT_BRIGHTNESS:
+            modes.add(ColorMode.BRIGHTNESS)
+        return modes
+
+    def _supports_brightness(self, color_modes: set[ColorMode]) -> bool:
+        """Return True when the light can dim."""
+        if color_modes - _NO_BRIGHTNESS_MODES:
+            return True
+        return bool(self.supported_features & SUPPORT_BRIGHTNESS)
+
+    @staticmethod
+    def _color_command_topic_suffix(color_modes: set[ColorMode]) -> Optional[str]:
+        """Return the most specific colour topic family this light speaks.
+
+        HA derives `supported_color_modes` from the command topics it sees, so
+        exactly one family may be advertised or the entity reports `unknown`.
+        """
+        if ColorMode.RGBWW in color_modes:
+            return "rgbww"
+        if ColorMode.RGBW in color_modes:
+            return "rgbw"
+        if color_modes & {ColorMode.RGB, ColorMode.HS, ColorMode.XY}:
+            return "rgb"
+        return None
+
+    def _advertises_color_mode(self, color_modes: set[ColorMode]) -> bool:
+        """Return True when HA needs the active mode spelled out.
+
+        A single-mode light is fully described by its command topics; with more
+        than one HA reports `unknown` and only a `color_mode` value can tell it
+        whether the device is in colour or colour-temperature mode.
+        """
+        return len(color_modes) > 1 and self.color_mode is not None
+
     @property
     def white_value(self) -> Optional[int]:
         """Return the white value of this light between 0..255."""
@@ -213,10 +318,42 @@ class LightEntity(ToggleEntity):
             bright_topic = f"{base_topic}/brightness"
             mqtt.publish(bright_topic, str(self.brightness), qos=0, retain=True)
 
-        # Publish color temp
-        if self.color_temp is not None:
+        # Publish color temp (Kelvin - HA's current surface)
+        if self.color_temp_kelvin is not None:
             ct_topic = f"{base_topic}/color_temp"
-            mqtt.publish(ct_topic, str(self.color_temp), qos=0, retain=True)
+            mqtt.publish(ct_topic, str(self.color_temp_kelvin), qos=0, retain=True)
+
+        # Publish colour (basic MQTT schema payload: "r,g,b" / "r,g,b,w" ...)
+        color_modes = self._resolved_color_modes()
+        if self._advertises_color_mode(color_modes):
+            mqtt.publish(
+                f"{base_topic}/color_mode",
+                str(self.color_mode),
+                qos=0,
+                retain=True,
+            )
+        color_topic = self._color_command_topic_suffix(color_modes)
+        if color_topic == "rgb" and self.rgb_color is not None:
+            mqtt.publish(
+                f"{base_topic}/rgb",
+                ",".join(str(channel) for channel in self.rgb_color),
+                qos=0,
+                retain=True,
+            )
+        elif color_topic == "rgbw" and self.rgbw_color is not None:
+            mqtt.publish(
+                f"{base_topic}/rgbw",
+                ",".join(str(channel) for channel in self.rgbw_color),
+                qos=0,
+                retain=True,
+            )
+        elif color_topic == "rgbww" and self.rgbww_color is not None:
+            mqtt.publish(
+                f"{base_topic}/rgbww",
+                ",".join(str(channel) for channel in self.rgbww_color),
+                qos=0,
+                retain=True,
+            )
 
         # Publish attributes using base class helper
         self._publish_mqtt_attributes()
@@ -243,6 +380,10 @@ class LightEntity(ToggleEntity):
         # Clean up color temp topic
         ct_topic = f"{base_topic}/color_temp"
         mqtt.publish(ct_topic, "", qos=0, retain=True)
+
+        # Clean up colour topics
+        for suffix in ("rgb", "rgbw", "rgbww", "color_mode"):
+            mqtt.publish(f"{base_topic}/{suffix}", "", qos=0, retain=True)
 
     async def _publish_mqtt_discovery(self) -> None:
         """Publish MQTT discovery when added."""
@@ -271,16 +412,32 @@ class LightEntity(ToggleEntity):
         if self.device_info:
             self._add_mqtt_device_config(config)
 
-        # Add features
-        if self.supported_features & SUPPORT_BRIGHTNESS:
-            config["brightness"] = True
+        # Add features. HA's basic MQTT schema derives `supported_color_modes`
+        # (and therefore the brightness slider and colour picker) from the
+        # command topics, not from a discovery key, so advertise per mode.
+        color_modes = self._resolved_color_modes()
+
+        if self._supports_brightness(color_modes):
             config["brightness_command_topic"] = f"{base_topic}/brightness_set"
             config["brightness_state_topic"] = f"{base_topic}/brightness"
 
-        if self.supported_features & SUPPORT_COLOR_TEMP:
-            config["color_temp"] = True
-            config["min_mireds"] = self.min_mireds
-            config["max_mireds"] = self.max_mireds
+        if ColorMode.COLOR_TEMP in color_modes:
+            config["color_temp_command_topic"] = f"{base_topic}/color_temp_set"
+            config["color_temp_state_topic"] = f"{base_topic}/color_temp"
+            config["color_temp_kelvin"] = True
+            config["min_kelvin"] = self.min_color_temp_kelvin
+            config["max_kelvin"] = self.max_color_temp_kelvin
+
+        color_topic = self._color_command_topic_suffix(color_modes)
+        if color_topic is not None:
+            config[f"{color_topic}_command_topic"] = f"{base_topic}/{color_topic}_set"
+            config[f"{color_topic}_state_topic"] = f"{base_topic}/{color_topic}"
+
+        # With more than one colour mode HA cannot infer the active one (it
+        # reports `unknown`), so tell it what the device is doing. A
+        # single-mode light is fully described by its topics above.
+        if self._advertises_color_mode(color_modes):
+            config["color_mode_state_topic"] = f"{base_topic}/color_mode"
 
         if self.icon:
             config["icon"] = self.icon

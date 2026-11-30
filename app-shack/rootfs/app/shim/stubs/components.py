@@ -205,11 +205,22 @@ def create_components_stubs(hass, homeassistant, platforms):
     # light.const
     light_const = types.ModuleType("homeassistant.components.light.const")
     light_const.DOMAIN = platforms.light.DOMAIN
+    light_const.DEFAULT_MAX_KELVIN = platforms.light.DEFAULT_MAX_KELVIN
+    light_const.DEFAULT_MIN_KELVIN = platforms.light.DEFAULT_MIN_KELVIN
+    light_const.EFFECT_OFF = platforms.light.EFFECT_OFF
+    light_const.LightEntityFeature = platforms.light.LightEntityFeature
     light_const.ColorMode = platforms.light.ColorMode
     light_const.ATTR_BRIGHTNESS = platforms.light.ATTR_BRIGHTNESS
     light_const.ATTR_COLOR_TEMP = platforms.light.ATTR_COLOR_TEMP
+    light_const.ATTR_COLOR_TEMP_KELVIN = platforms.light.ATTR_COLOR_TEMP_KELVIN
     light_const.ATTR_EFFECT = platforms.light.ATTR_EFFECT
     light_const.ATTR_HS_COLOR = platforms.light.ATTR_HS_COLOR
+    light_const.ATTR_MIN_COLOR_TEMP_KELVIN = (
+        platforms.light.ATTR_MIN_COLOR_TEMP_KELVIN
+    )
+    light_const.ATTR_MAX_COLOR_TEMP_KELVIN = (
+        platforms.light.ATTR_MAX_COLOR_TEMP_KELVIN
+    )
     light_const.ATTR_RGB_COLOR = platforms.light.ATTR_RGB_COLOR
     light_const.ATTR_RGBW_COLOR = platforms.light.ATTR_RGBW_COLOR
     light_const.ATTR_RGBWW_COLOR = platforms.light.ATTR_RGBWW_COLOR

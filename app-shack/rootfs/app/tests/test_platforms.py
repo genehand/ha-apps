@@ -277,6 +277,28 @@ class TestHomeAssistantComponentImports:
         assert ATTR_EFFECT == "effect"
         assert LightEntityFeature.EFFECT == 4
 
+    def test_light_const_module_matches_entity_surface(self):
+        """`homeassistant.components.light.const` mirrors the shim's light module.
+
+        Modern integrations import the Kelvin attribute names and the light
+        feature enum from `light.const` rather than the package root.
+        """
+        from homeassistant.components.light import (
+            ATTR_COLOR_TEMP_KELVIN,
+            ATTR_MIN_COLOR_TEMP_KELVIN,
+        )
+        from homeassistant.components.light.const import (
+            DEFAULT_MAX_KELVIN,
+            DEFAULT_MIN_KELVIN,
+            LightEntityFeature as ConstLightEntityFeature,
+        )
+
+        assert ATTR_COLOR_TEMP_KELVIN == "color_temp_kelvin"
+        assert ATTR_MIN_COLOR_TEMP_KELVIN == "min_color_temp_kelvin"
+        assert DEFAULT_MIN_KELVIN == 2000
+        assert DEFAULT_MAX_KELVIN == 6535
+        assert ConstLightEntityFeature.EFFECT == 4
+
 
 class TestConfigFlowResult:
     """Tests for ConfigFlowResult import compatibility."""
@@ -2495,3 +2517,291 @@ class TestStateAttributesInTheStateMachine:
         assert state.attributes["mac_address"] == "AA:BB:CC:DD:EE:FF"
         assert state.attributes["hostname"] == "phone"
         assert state.attributes["source_type"] == "router"
+
+
+class TestLightDiscoveryColorModes:
+    """MQTT discovery derived from `supported_color_modes`, not the legacy bits.
+
+    HA 2026.10 keeps only EFFECT/FLASH/TRANSITION in `LightEntityFeature`:
+    brightness and colour are implied by `supported_color_modes`, so a correct
+    RGB light reports `supported_features == 0`. Discovery must follow that or
+    HA's basic MQTT schema falls back to `ColorMode.ONOFF` (no slider, no
+    picker). Reported via ha-findpop (FindPop CL441).
+    """
+
+    async def _publish_and_get_config(self, entity):
+        """Attach mock hass/mqtt to `entity` and return its discovery config."""
+        import json
+        from unittest.mock import MagicMock
+
+        entity.entity_id = "light.test_light"
+
+        mock_mqtt = MagicMock()
+        mock_mqtt.is_connected.return_value = True
+
+        mock_hass = MagicMock()
+        mock_hass._mqtt_client = mock_mqtt
+        mock_hass.states.get.return_value = None
+        entity.hass = mock_hass
+
+        await entity._publish_mqtt_discovery()
+
+        discovery_topic = "homeassistant/light/test-light/config"
+        for call in mock_mqtt.publish.call_args_list:
+            if call.args[0] == discovery_topic:
+                return json.loads(call.args[1])
+        raise AssertionError(f"No discovery published to {discovery_topic}")
+
+    def _make_light(self, color_modes=None, supported_features=0, **attrs):
+        from shim.platforms.light import LightEntity
+
+        class TestLight(LightEntity):
+            def __init__(self):
+                self._attr_unique_id = "test_light_unique"
+                self._attr_name = "Test Light"
+                self._attr_supported_color_modes = color_modes
+                self._attr_supported_features = supported_features
+                for key, value in attrs.items():
+                    setattr(self, f"_attr_{key}", value)
+
+        return TestLight()
+
+    @pytest.mark.asyncio
+    async def test_rgb_light_with_zero_supported_features(self):
+        """findpop: RGB modes + supported_features=0 still gets brightness+rgb."""
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(
+            color_modes={ColorMode.RGB}, supported_features=0
+        )
+        config = await self._publish_and_get_config(entity)
+
+        assert config["brightness_command_topic"] == (
+            "homeassistant/light/test-light/brightness_set"
+        )
+        assert config["brightness_state_topic"] == (
+            "homeassistant/light/test-light/brightness"
+        )
+        assert config["rgb_command_topic"] == "homeassistant/light/test-light/rgb_set"
+        assert config["rgb_state_topic"] == "homeassistant/light/test-light/rgb"
+        assert "color_temp_command_topic" not in config
+
+    @pytest.mark.asyncio
+    async def test_onoff_light_gets_no_brightness_or_color_topics(self):
+        """A plain on/off light must not advertise a dimmer or picker."""
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(color_modes={ColorMode.ONOFF})
+        config = await self._publish_and_get_config(entity)
+
+        assert "brightness_command_topic" not in config
+        assert "rgb_command_topic" not in config
+
+    @pytest.mark.asyncio
+    async def test_legacy_brightness_bitmask_still_works(self):
+        """Integrations that never adopted color modes keep dimming."""
+        from shim.platforms.light import SUPPORT_BRIGHTNESS
+
+        entity = self._make_light(supported_features=SUPPORT_BRIGHTNESS)
+        config = await self._publish_and_get_config(entity)
+
+        assert config["brightness_command_topic"] == (
+            "homeassistant/light/test-light/brightness_set"
+        )
+        assert "rgb_command_topic" not in config
+
+    @pytest.mark.asyncio
+    async def test_legacy_color_bitmask_implies_rgb_and_brightness(self):
+        from shim.platforms.light import SUPPORT_COLOR
+
+        entity = self._make_light(supported_features=SUPPORT_COLOR)
+        config = await self._publish_and_get_config(entity)
+
+        assert config["rgb_command_topic"] == "homeassistant/light/test-light/rgb_set"
+        assert config["brightness_command_topic"] == (
+            "homeassistant/light/test-light/brightness_set"
+        )
+
+    @pytest.mark.asyncio
+    async def test_color_temp_mode_advertises_kelvin_topics(self):
+        """Colour temp is advertised in Kelvin, matching what we publish."""
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(
+            color_modes={ColorMode.COLOR_TEMP},
+            color_temp_kelvin=2700,
+            min_color_temp_kelvin=2200,
+            max_color_temp_kelvin=6500,
+        )
+        config = await self._publish_and_get_config(entity)
+
+        assert config["color_temp_command_topic"] == (
+            "homeassistant/light/test-light/color_temp_set"
+        )
+        assert config["color_temp_state_topic"] == (
+            "homeassistant/light/test-light/color_temp"
+        )
+        assert config["color_temp_kelvin"] is True
+        assert config["min_kelvin"] == 2200
+        assert config["max_kelvin"] == 6500
+        assert config["brightness_command_topic"] == (
+            "homeassistant/light/test-light/brightness_set"
+        )
+
+    @pytest.mark.asyncio
+    async def test_rgbw_mode_advertises_rgbw_topics(self):
+        """Only one colour topic family is advertised, or HA reports unknown."""
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(color_modes={ColorMode.RGBW})
+        config = await self._publish_and_get_config(entity)
+
+        assert config["rgbw_command_topic"] == (
+            "homeassistant/light/test-light/rgbw_set"
+        )
+        assert "rgb_command_topic" not in config
+        assert "rgbww_command_topic" not in config
+
+    @pytest.mark.asyncio
+    async def test_state_publish_sends_rgb_and_brightness(self):
+        """`_mqtt_publish` publishes the colour the discovery advertised."""
+        from unittest.mock import MagicMock
+
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(
+            color_modes={ColorMode.RGB}, rgb_color=(255, 0, 128), brightness=200
+        )
+        entity.entity_id = "light.test_light"
+        entity._attr_is_on = True
+
+        mock_mqtt = MagicMock()
+        mock_mqtt.is_connected.return_value = True
+        mock_hass = MagicMock()
+        mock_hass._mqtt_client = mock_mqtt
+        mock_hass.states.get.return_value = None
+        entity.hass = mock_hass
+
+        entity._mqtt_publish()
+
+        published = {call.args[0]: call.args[1] for call in mock_mqtt.publish.call_args_list}
+        assert published["homeassistant/light/test-light/rgb"] == "255,0,128"
+        assert published["homeassistant/light/test-light/brightness"] == "200"
+        assert published["homeassistant/light/test-light/state"] == "ON"
+
+    @pytest.mark.asyncio
+    async def test_cleanup_clears_color_topics(self):
+        """Removing an entity must not leave stale colour retained."""
+        from unittest.mock import MagicMock
+
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(color_modes={ColorMode.RGB})
+        entity.entity_id = "light.test_light"
+
+        mock_mqtt = MagicMock()
+        mock_hass = MagicMock()
+        mock_hass._mqtt_client = mock_mqtt
+        mock_hass.states.get.return_value = None
+        entity.hass = mock_hass
+
+        await entity._cleanup_mqtt()
+
+        cleared = [call.args[0] for call in mock_mqtt.publish.call_args_list]
+        assert "homeassistant/light/test-light/rgb" in cleared
+        assert "homeassistant/light/test-light/brightness" in cleared
+        assert "homeassistant/light/test-light/color_temp" in cleared
+
+
+    @pytest.mark.asyncio
+    async def test_single_color_mode_does_not_advertise_color_mode_topic(self):
+        """Nothing to disambiguate for a single-mode light."""
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(color_modes={ColorMode.RGB}, color_mode=ColorMode.RGB)
+        config = await self._publish_and_get_config(entity)
+
+        assert "color_mode_state_topic" not in config
+
+    @pytest.mark.asyncio
+    async def test_multiple_color_modes_publish_the_active_mode(self):
+        """HA reports `unknown` for multi-mode lights unless we say which it is."""
+        from unittest.mock import MagicMock
+
+        from shim.platforms.light import ColorMode
+
+        entity = self._make_light(
+            color_modes={ColorMode.RGB, ColorMode.COLOR_TEMP},
+            color_mode=ColorMode.COLOR_TEMP,
+            rgb_color=(255, 255, 255),
+            color_temp_kelvin=2700,
+        )
+        config = await self._publish_and_get_config(entity)
+        assert config["color_mode_state_topic"] == (
+            "homeassistant/light/test-light/color_mode"
+        )
+        assert config["rgb_command_topic"] == "homeassistant/light/test-light/rgb_set"
+        assert config["color_temp_command_topic"] == (
+            "homeassistant/light/test-light/color_temp_set"
+        )
+
+        mock_mqtt = MagicMock()
+        mock_mqtt.is_connected.return_value = True
+        mock_hass = MagicMock()
+        mock_hass._mqtt_client = mock_mqtt
+        mock_hass.states.get.return_value = None
+        entity.hass = mock_hass
+        entity.entity_id = "light.test_light"
+
+        entity._mqtt_publish()
+
+        published = {
+            call.args[0]: call.args[1] for call in mock_mqtt.publish.call_args_list
+        }
+        assert published["homeassistant/light/test-light/color_mode"] == "color_temp"
+        assert published["homeassistant/light/test-light/color_temp"] == "2700"
+
+
+class TestLightColorTempKelvin:
+    """Kelvin surface on LightEntity, falling back to the legacy mireds attrs."""
+
+    def test_color_temp_kelvin_prefers_kelvin_attribute(self):
+        from shim.platforms.light import LightEntity
+
+        entity = LightEntity()
+        entity._attr_color_temp_kelvin = 2700
+        entity._attr_color_temp = 370
+
+        assert entity.color_temp_kelvin == 2700
+
+    def test_color_temp_kelvin_falls_back_to_mireds(self):
+        from shim.platforms.light import LightEntity
+
+        entity = LightEntity()
+        entity._attr_color_temp = 370  # ~2703 K
+
+        assert entity.color_temp_kelvin == 2703
+
+    def test_color_temp_kelvin_is_none_without_a_value(self):
+        from shim.platforms.light import LightEntity
+
+        assert LightEntity().color_temp_kelvin is None
+
+    def test_kelvin_bounds_derive_from_mireds_and_can_be_assigned(self):
+        from shim.platforms.light import LightEntity
+
+        entity = LightEntity()
+        assert entity.min_color_temp_kelvin == 2000  # 500 mireds (default)
+        assert entity.max_color_temp_kelvin == 6536  # 153 mireds (default)
+
+        # Legacy integrations only declare the mireds bounds.
+        entity._attr_max_mireds = 455  # 2200 K
+        entity._attr_min_mireds = 154  # 6494 K
+        assert entity.min_color_temp_kelvin == 2198
+        assert entity.max_color_temp_kelvin == 6494
+
+        # Modern integrations assign the Kelvin bounds straight onto the entity.
+        entity.min_color_temp_kelvin = 2200
+        entity.max_color_temp_kelvin = 6500
+        assert entity.min_color_temp_kelvin == 2200
+        assert entity.max_color_temp_kelvin == 6500
