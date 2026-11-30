@@ -1,6 +1,6 @@
 [project]
 name = "app-shack"
-version = "0.17.1"
+version = "0.17.2"
 description = "Home Assistant compatibility layer for running integrations outside of HA"
 requires-python = ">=3.14.2"
 dependencies = [
@@ -11,6 +11,15 @@ dependencies = [
     # moves every release, so the version *is* the contract. Bump deliberately
     # (edit the pin, uv lock, run the suite), never float it.
     "homeassistant==2026.11.0",
+    # Transitive dep of homeassistant (home-assistant-bluetooth==2.0.0 requires
+    # habluetooth>=4.0, uncapped), pinned down to a release that ships wheels.
+    # habluetooth 7.2.2 was published sdist-only, so the image build had to
+    # compile it, and its build backend needs poetry-core>=2.0.0 -- which uv's
+    # default first-index strategy cannot find, because the HA base image sets
+    # UV_EXTRA_INDEX_URL to wheels.home-assistant.io/musllinux-index/, whose
+    # poetry-core is 1.9.1. 7.2.1 has cp314 musllinux wheels. Drop the pin once
+    # upstream publishes wheels for a newer release again.
+    "habluetooth==7.2.1",
     # HA Shim core dependencies
     "paho-mqtt>=2.1.0",
     "pyyaml>=6.0",

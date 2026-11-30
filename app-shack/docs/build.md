@@ -34,6 +34,42 @@ the import patcher and importing every `UPSTREAM_HELPER_MODULES` entry, so a sta
 keep-list fails the build rather than the app. See [`image-size.md`](image-size.md)
 for the prune and the checks that validate a keep-list change without a build.
 
+### Why a dependency sometimes will not build
+
+The base image sets `UV_EXTRA_INDEX_URL=https://wheels.home-assistant.io/musllinux-index/`,
+and uv's default `first-index` strategy makes that index authoritative for any
+package it carries. It carries build helpers, but old ones — `poetry-core` 1.9.1
+only. So a dependency that has to be *built from source* can fail while resolving
+its own `build-system.requires`, even though PyPI has the version:
+
+```
+error: Failed to download and build `habluetooth==7.2.2`
+  cause: Failed to resolve requirements from `build-system.requires`
+  cause: No solution found when resolving: `setuptools>=77.0`, `cython>=3`, `poetry-core>=2.0.0`
+  cause: Because only poetry-core==1.9.1 is available and you require poetry-core>=2.0.0 …
+```
+
+That is what habluetooth 7.2.2 did: upstream published it sdist-only (no wheels at
+all), so the image had no wheel to prefer. The fix was to pin
+`habluetooth==7.2.1`, the last release with `cp314` musllinux wheels, rather than
+the hint's `--index-strategy unsafe-best-match` — that both gives up uv's
+dependency-confusion protection build-wide and still compiles the package on musl.
+
+`uv lock` records only what the platform that ran it needed, so check what the
+image will have to build before trusting a bump:
+
+```bash
+cd app-shack/rootfs/app && uv run python - <<'EOF'
+import tomllib
+for p in tomllib.load(open("uv.lock", "rb"))["package"]:
+    if "sdist" in p and not p.get("wheels"):
+        print(p["name"], p["version"])
+EOF
+```
+
+Sdist-only is only a problem when the package needs a build backend the HA index
+lacks a suitable version of; `pyric` is sdist-only today and builds fine.
+
 ## s6 service layout
 
 The app runs under s6-overlay: the service is `rootfs/etc/s6-overlay/s6-rc.d/shack/`
