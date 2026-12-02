@@ -24,7 +24,7 @@
       "version": "2.4.0"
     },
     "finity69x2/nws_alerts": {
-      "version": "6.8"
+      "version": "6.9.1"
     },
     "heyajohnny/cryptoinfo": {
       "version": "1.0.10"
@@ -42,7 +42,7 @@
       "version": "1.7.0"
     },
     "marcolivierarsenault/moonraker-home-assistant": {
-      "version": "1.13.4"
+      "version": "1.14.0"
     },
     "schmittx/home-assistant-leviton-decora-smart-wifi": {
       "version": "2.2.2"

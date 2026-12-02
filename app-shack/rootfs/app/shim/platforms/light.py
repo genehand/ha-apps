@@ -274,6 +274,18 @@ class LightEntity(ToggleEntity):
         """
         return len(color_modes) > 1 and self.color_mode is not None
 
+    def _advertised_effects(self) -> Optional[List[str]]:
+        """Return the effect list to advertise, or None when there is none.
+
+        HA's basic MQTT light schema builds the effect picker only when it sees
+        both `effect_list` and an `effect_command_topic`, and validates every
+        incoming effect name against that list. A light with no effects must
+        therefore advertise neither, or HA offers a picker that publishes
+        names straight to a topic nothing answers.
+        """
+        effects = self.effect_list
+        return list(effects) if effects else None
+
     @property
     def white_value(self) -> Optional[int]:
         """Return the white value of this light between 0..255."""
@@ -322,6 +334,17 @@ class LightEntity(ToggleEntity):
         if self.color_temp_kelvin is not None:
             ct_topic = f"{base_topic}/color_temp"
             mqtt.publish(ct_topic, str(self.color_temp_kelvin), qos=0, retain=True)
+
+        # Publish the playing effect. HA ignores an empty payload on the effect
+        # state topic, but clearing the retained message still stops a restart
+        # from resurrecting an effect that is no longer playing.
+        if self._advertised_effects() is not None:
+            mqtt.publish(
+                f"{base_topic}/effect",
+                self.effect or "",
+                qos=0,
+                retain=True,
+            )
 
         # Publish colour (basic MQTT schema payload: "r,g,b" / "r,g,b,w" ...)
         color_modes = self._resolved_color_modes()
@@ -382,7 +405,7 @@ class LightEntity(ToggleEntity):
         mqtt.publish(ct_topic, "", qos=0, retain=True)
 
         # Clean up colour topics
-        for suffix in ("rgb", "rgbw", "rgbww", "color_mode"):
+        for suffix in ("rgb", "rgbw", "rgbww", "color_mode", "effect"):
             mqtt.publish(f"{base_topic}/{suffix}", "", qos=0, retain=True)
 
     async def _publish_mqtt_discovery(self) -> None:
@@ -438,6 +461,14 @@ class LightEntity(ToggleEntity):
         # single-mode light is fully described by its topics above.
         if self._advertises_color_mode(color_modes):
             config["color_mode_state_topic"] = f"{base_topic}/color_mode"
+
+        # HA sends a bare effect name (its basic schema applies no JSON
+        # wrapper), which `effect_set` routes to `async_turn_on(effect=...)`.
+        effects = self._advertised_effects()
+        if effects is not None:
+            config["effect_list"] = effects
+            config["effect_command_topic"] = f"{base_topic}/effect_set"
+            config["effect_state_topic"] = f"{base_topic}/effect"
 
         if self.icon:
             config["icon"] = self.icon

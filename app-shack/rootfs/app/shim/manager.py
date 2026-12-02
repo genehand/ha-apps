@@ -304,6 +304,7 @@ class ShimManager:
             ("homeassistant/+/+/preset_mode_set", self._on_entity_command),
             ("homeassistant/+/+/oscillation_set", self._on_entity_command),
             ("homeassistant/+/+/brightness_set", self._on_entity_command),
+            ("homeassistant/+/+/effect_set", self._on_entity_command),
             ("homeassistant/+/+/color_temp_set", self._on_entity_command),
             ("homeassistant/+/+/rgb_set", self._on_entity_command),
             ("homeassistant/+/+/rgbw_set", self._on_entity_command),
@@ -521,6 +522,21 @@ class ShimManager:
                     await entity.async_turn_on(brightness=brightness)
                 elif hasattr(entity, "turn_on"):
                     entity.turn_on(brightness=brightness)
+                await self._refresh_entity_state(entity)
+
+            elif command_type == "effect_set":
+                # Light effect. HA's basic MQTT light schema publishes the bare
+                # effect name, and only offers names from the advertised
+                # `effect_list`, so it arrives already validated.
+                if not payload:
+                    _LOGGER.warning(
+                        f"Ignoring empty payload for effect_set on {entity.entity_id}"
+                    )
+                    return
+                if hasattr(entity, "async_turn_on"):
+                    await entity.async_turn_on(effect=payload)
+                elif hasattr(entity, "turn_on"):
+                    entity.turn_on(effect=payload)
                 await self._refresh_entity_state(entity)
 
             elif command_type == "color_temp_set":

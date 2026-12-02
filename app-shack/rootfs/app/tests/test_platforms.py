@@ -2762,6 +2762,123 @@ class TestLightDiscoveryColorModes:
         assert published["homeassistant/light/test-light/color_temp"] == "2700"
 
 
+class TestLightEffects:
+    """MQTT effect bridging, reported via ha-findpop (FindPop CL441).
+
+    HA's basic MQTT light schema builds the effect picker from
+    `effect_list` + `effect_command_topic`, and publishes a bare effect name
+    on that topic (no JSON wrapper) — the mirrors of brightness and colour.
+    """
+
+    def _make_light(self, effect_list=None, effect=None, **attrs):
+        from shim.platforms.light import ColorMode, LightEntity
+
+        class TestLight(LightEntity):
+            def __init__(self):
+                self._attr_unique_id = "test_light_unique"
+                self._attr_name = "Test Light"
+                self._attr_supported_color_modes = {ColorMode.RGB}
+                self._attr_effect_list = effect_list
+                self._attr_effect = effect
+                self._attr_is_on = True
+                for key, value in attrs.items():
+                    setattr(self, f"_attr_{key}", value)
+
+        return TestLight()
+
+    def _attach(self, entity, discovery=False):
+        """Attach mock hass/mqtt and return the mock mqtt client."""
+        from unittest.mock import MagicMock
+
+        entity.entity_id = "light.test_light"
+        mock_mqtt = MagicMock()
+        mock_mqtt.is_connected.return_value = True
+        mock_hass = MagicMock()
+        mock_hass._mqtt_client = mock_mqtt
+        mock_hass.states.get.return_value = None
+        entity.hass = mock_hass
+        return mock_mqtt
+
+    async def _discovery_config(self, entity):
+        import json
+
+        mqtt = self._attach(entity)
+        await entity._publish_mqtt_discovery()
+        for call in mqtt.publish.call_args_list:
+            if call.args[0] == "homeassistant/light/test-light/config":
+                return json.loads(call.args[1])
+        raise AssertionError("No discovery config published")
+
+    @pytest.mark.asyncio
+    async def test_discovery_advertises_effect_list_and_topics(self):
+        entity = self._make_light(effect_list=["Aurora", "Rainbow"])
+        config = await self._discovery_config(entity)
+
+        assert config["effect_list"] == ["Aurora", "Rainbow"]
+        assert config["effect_command_topic"] == (
+            "homeassistant/light/test-light/effect_set"
+        )
+        assert config["effect_state_topic"] == "homeassistant/light/test-light/effect"
+
+    @pytest.mark.asyncio
+    async def test_no_effects_means_no_effect_topics(self):
+        """Advertise neither key, or HA offers a picker that goes nowhere."""
+        for effect_list in (None, []):
+            config = await self._discovery_config(
+                self._make_light(effect_list=effect_list)
+            )
+            assert "effect_list" not in config
+            assert "effect_command_topic" not in config
+            assert "effect_state_topic" not in config
+
+    @pytest.mark.asyncio
+    async def test_state_publish_sends_playing_effect(self):
+        entity = self._make_light(
+            effect_list=["Aurora"], effect="Aurora", brightness=200
+        )
+        mqtt = self._attach(entity)
+
+        entity._mqtt_publish()
+
+        published = {call.args[0]: call.args[1] for call in mqtt.publish.call_args_list}
+        assert published["homeassistant/light/test-light/effect"] == "Aurora"
+
+    @pytest.mark.asyncio
+    async def test_state_publish_clears_retained_effect_when_none_playing(self):
+        """HA ignores an empty payload; the point is the retained message goes."""
+        entity = self._make_light(effect_list=["Aurora"])
+        mqtt = self._attach(entity)
+
+        entity._mqtt_publish()
+
+        effect_calls = [
+            call
+            for call in mqtt.publish.call_args_list
+            if call.args[0] == "homeassistant/light/test-light/effect"
+        ]
+        assert [call.args[1] for call in effect_calls] == [""]
+
+    @pytest.mark.asyncio
+    async def test_light_without_effects_publishes_no_effect_topic(self):
+        entity = self._make_light()
+        mqtt = self._attach(entity)
+
+        entity._mqtt_publish()
+
+        topics = [call.args[0] for call in mqtt.publish.call_args_list]
+        assert "homeassistant/light/test-light/effect" not in topics
+
+    @pytest.mark.asyncio
+    async def test_cleanup_clears_effect_topic(self):
+        entity = self._make_light(effect_list=["Aurora"])
+        mqtt = self._attach(entity)
+
+        await entity._cleanup_mqtt()
+
+        cleared = {call.args[0]: call.args[1] for call in mqtt.publish.call_args_list}
+        assert cleared["homeassistant/light/test-light/effect"] == ""
+
+
 class TestLightColorTempKelvin:
     """Kelvin surface on LightEntity, falling back to the legacy mireds attrs."""
 

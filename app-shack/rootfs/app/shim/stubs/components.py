@@ -214,6 +214,7 @@ def create_components_stubs(hass, homeassistant, platforms):
     light_const.ATTR_COLOR_TEMP = platforms.light.ATTR_COLOR_TEMP
     light_const.ATTR_COLOR_TEMP_KELVIN = platforms.light.ATTR_COLOR_TEMP_KELVIN
     light_const.ATTR_EFFECT = platforms.light.ATTR_EFFECT
+    light_const.ATTR_EFFECT_LIST = platforms.light.ATTR_EFFECT_LIST
     light_const.ATTR_HS_COLOR = platforms.light.ATTR_HS_COLOR
     light_const.ATTR_MIN_COLOR_TEMP_KELVIN = (
         platforms.light.ATTR_MIN_COLOR_TEMP_KELVIN

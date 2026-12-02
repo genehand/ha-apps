@@ -408,6 +408,37 @@ class TestManagerCommandRouting:
         entity.async_turn_on.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_route_command_effect_set(self):
+        """HA publishes the bare effect name; it becomes an `effect` kwarg."""
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        await manager._route_command(entity, "effect_set", "Aurora")
+
+        entity.async_turn_on.assert_called_once_with(effect="Aurora")
+
+    @pytest.mark.asyncio
+    async def test_route_command_effect_set_empty_payload(self):
+        manager = self._create_manager()
+
+        class MockLight:
+            entity_id = "light.test_entity"
+
+        entity = Mock(spec=MockLight)
+        entity.entity_id = "light.test_entity"
+        entity.async_turn_on = AsyncMock()
+
+        await manager._route_command(entity, "effect_set", "")
+
+        entity.async_turn_on.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_route_command_brightness_set_empty_payload(self):
         """Test that empty payloads for brightness_set are ignored."""
         manager = self._create_manager()
