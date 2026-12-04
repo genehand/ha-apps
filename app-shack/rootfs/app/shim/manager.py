@@ -1035,6 +1035,13 @@ class ShimManager:
         running from the previously cached module objects, so the new code
         would only take effect after a manual reload or restart.
 
+        ``install_integration`` also runs ``install_requirements``, which evicts
+        any *library* the manifest requires from ``sys.modules`` when it
+        actually upgrades it. Purging ``custom_components.<domain>`` alone is not
+        enough: the integration is re-imported here, and its ``import
+        aiofindpop`` would otherwise hand it the module object loaded from the
+        version that was on disk before pip ran.
+
         Args:
             domain: integration domain; used to look up config entries to
                 unload/reload.

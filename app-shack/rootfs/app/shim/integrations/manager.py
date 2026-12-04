@@ -14,7 +14,11 @@ import aiohttp
 import zipfile
 import shutil
 import sysconfig
-from importlib.metadata import PackageNotFoundError, version as distribution_version
+from importlib.metadata import (
+    PackageNotFoundError,
+    distribution,
+    version as distribution_version,
+)
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 from datetime import datetime, timedelta
@@ -33,6 +37,13 @@ from ..storage import Storage
 # Matches a 40-character git commit SHA, used to download a specific commit
 # directly via the GitHub archive endpoint (mirrors HACS's github_archive util).
 _GIT_SHA = re.compile(r"^[a-fA-F0-9]{40}$")
+
+# Top-level modules the shim itself runs on. Evicting one of these from
+# ``sys.modules`` would leave the compatibility layer holding one generation of
+# the module and newly imported integration code another, so a requirement that
+# happens to ship one (or a distribution whose files live at these roots) is
+# never purged.
+_PROTECTED_TOP_LEVEL = frozenset({"shim", "custom_components", "homeassistant"})
 
 
 def _version_sort_key(version_str: str):
@@ -2180,6 +2191,84 @@ class IntegrationManager:
             return False, "direct URL requirement not installed from this URL yet"
         return True, ""
 
+    def _top_level_names(self, requirements: List[str]) -> set:
+        """Top-level import names the given requirements' distributions ship.
+
+        Derived from the installed ``dist.files`` because not every build backend
+        writes ``top_level.txt`` (``Distribution.read_text('top_level.txt')``
+        returns ``None`` for uv/hatchling-built wheels).
+
+        Blocking (``importlib.metadata`` opens the ``RECORD`` file), so callers
+        on the event loop go through :meth:`_purge_installed_modules`.
+        """
+        names: set = set()
+        for requirement in requirements:
+            parsed = self._parse_requirement(requirement)
+            if parsed is None:
+                continue
+            try:
+                files = distribution(parsed.name).files or []
+            except Exception:  # noqa: BLE001 - no metadata means nothing to purge
+                continue
+            for file in files:
+                parts = file.parts
+                if not parts:
+                    continue
+                head = parts[0]
+                if head.endswith((".dist-info", ".egg-info", ".data")):
+                    continue
+                if len(parts) > 1:
+                    if head.isidentifier():
+                        names.add(head)
+                    continue
+                # A single-part entry is a top-level module file: ``six.py``,
+                # ``_yaml.cpython-314-x86_64-linux-gnu.so``.
+                stem = head.split(".")[0]
+                if stem.isidentifier():
+                    names.add(stem)
+        return names - _PROTECTED_TOP_LEVEL
+
+    def _purge_modules(self, module_names: set) -> List[str]:
+        """Evict ``module_names`` from ``sys.modules`` and return what was evicted.
+
+        Only modules loaded from the venv's package directories are dropped, so
+        a name match against a stdlib module or a shim module (both also end up
+        in ``sys.modules`` under a top-level name) can never take the app's own
+        code out of the cache.
+
+        ``importlib.invalidate_caches()`` is *not* enough on its own: it drops the
+        finders' directory listings, not the modules already imported. A pip
+        upgrade rewrites the files on disk while ``sys.modules`` keeps serving
+        the module object loaded from the previous version.
+        """
+        if not module_names:
+            return []
+        roots = {
+            str(self._persistent_packages_dir),
+            str(sysconfig.get_path("platlib") or ""),
+        }
+        roots.discard("")
+        purged: List[str] = []
+        for key, module in list(sys.modules.items()):
+            if key.partition(".")[0] not in module_names:
+                continue
+            file = getattr(module, "__file__", None)
+            if not file or not any(file.startswith(root) for root in roots):
+                continue
+            del sys.modules[key]
+            purged.append(key)
+        if purged:
+            importlib.invalidate_caches()
+        return purged
+
+    def _purge_installed_modules(self, requirements: List[str]) -> List[str]:
+        """Sync I/O primitive: evict freshly installed distributions' modules.
+
+        Safe from sync code and tests; call it via ``asyncio.to_thread`` from
+        async code so the metadata reads stay off the event loop.
+        """
+        return self._purge_modules(self._top_level_names(requirements))
+
     async def _record_installed_requirements(self, info: IntegrationInfo) -> None:
         """Persist which requirement strings are satisfied (idempotent)."""
         record = list(info.requirements)
@@ -2297,11 +2386,24 @@ class IntegrationManager:
             _LOGGER.info(f"Successfully installed {requirement}")
         _LOGGER.debug(f"uv output: {stdout.decode()}")
 
-        # Invalidate import cache so newly installed packages can be imported
+        # Invalidate the finders' directory listings *and* evict the modules a
+        # previous version already put in sys.modules. The cache invalidation is
+        # only about files that were never importable; an upgraded distribution
+        # is importable but cached, so without the purge the integration is
+        # re-imported against the library generation that was on disk before
+        # pip ran - findpop 0.4.0's ``light.async_turn_on`` calls
+        # ``FindPopDevice.async_set_layers``, which only aiofindpop 0.5.0 has,
+        # so the update appeared to do nothing until the app restarted.
         importlib.invalidate_caches()
+        purged = await asyncio.to_thread(self._purge_installed_modules, pending)
         _LOGGER.info(
             f"Invalidated import cache after installing requirements for {domain}"
         )
+        if purged:
+            _LOGGER.info(
+                f"Evicted {len(purged)} already-imported module(s) for {domain}: "
+                f"{', '.join(sorted(purged))}"
+            )
 
         await self._record_installed_requirements(info)
         return True
@@ -2323,6 +2425,13 @@ class IntegrationManager:
             return True
 
         _LOGGER.info(f"Uninstalling requirements for {domain}: {info.requirements}")
+
+        # Resolve the distributions' top-level modules *before* uv removes the
+        # metadata: afterwards ``_top_level_names`` has nothing left to read,
+        # yet the (now orphaned) modules are still in ``sys.modules``.
+        module_names = await asyncio.to_thread(
+            self._top_level_names, info.requirements
+        )
 
         uv_cmd = "uv"
         venv_python = self._venv_dir / "bin" / "python"
@@ -2406,14 +2515,21 @@ class IntegrationManager:
                 _LOGGER.error(f"Error uninstalling requirement {requirement}: {e}")
                 return False
 
-        # Invalidate import cache if we uninstalled anything
+        # Invalidate import cache if we uninstalled anything, and evict the
+        # modules so nothing keeps serving code whose files are now gone.
         if uninstalled_any:
             import importlib
 
             importlib.invalidate_caches()
+            purged = self._purge_modules(module_names)
             _LOGGER.info(
                 f"Invalidated import cache after uninstalling requirements for {domain}"
             )
+            if purged:
+                _LOGGER.info(
+                    f"Evicted {len(purged)} module(s) after uninstalling "
+                    f"requirements for {domain}: {', '.join(sorted(purged))}"
+                )
 
         # Nothing is installed any more, so drop the satisfaction record too.
         if info.installed_requirements:

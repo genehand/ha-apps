@@ -1,5 +1,5 @@
 name: Shack
-version: 0.17.3
+version: 0.17.4
 slug: shack
 description: Run Marketplace integrations outside HA core
 url: https://github.com/genehand/ha-apps/blob/main/app-shack/README.md

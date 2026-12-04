@@ -87,6 +87,12 @@ consequences for the unload path:
 files and before re-setup, so the update path is deterministic even when an unload
 failed or the domain never reached `loaded`.
 
+Only the domain's own modules are purged here. A third-party library the
+integration imports (a `manifest.json` requirement such as `aiofindpop`) lives
+outside `custom_components` and survives `reset_domain` — `install_requirements()`
+evicts it from `sys.modules` when it actually upgrades it. See
+[`integration-requirements.md`](integration-requirements.md#evicting-upgraded-modules-from-sysmodules).
+
 ### MQTT Behavior
 
 - The **MQTT connection is NOT disconnected** during a reload — only the entities for that integration are re-published

@@ -12,6 +12,48 @@ start (disabled ones too, so their config flows work). That is why the
 "is this already installed?" check has to be exact: anything it gets wrong is
 re-installed on every boot.
 
+## Evicting Upgraded Modules From `sys.modules`
+
+`importlib.invalidate_caches()` is **not** enough after an install. It drops the
+import machinery's directory listings; a module that is already imported keeps
+serving the file it was loaded from, which pip has just replaced on disk. So an
+integration update could install the new library and still run new integration
+code against the old one:
+
+```
+Installing requirements for findpop: aiofindpop==0.5.0
+Successfully installed aiofindpop==0.5.0
+Invalidated import cache after installing requirements for findpop
+...
+ERROR: 'FindPopDevice' object has no attribute 'async_set_layers'
+  custom_components/findpop/light.py, line 158
+```
+
+The reload re-imported findpop 0.4.0's `light.py` (correctly — the loader purged
+`custom_components.findpop`), but its `import aiofindpop` returned the 0.4.x
+module object still cached from the previous generation. Restarting the app
+"fixed" the update because a fresh process had nothing cached.
+
+After a successful `uv pip install`, `install_requirements()` therefore calls
+`_purge_installed_modules(pending)`, which:
+
+1. resolves the top-level import names each requirement ships, from the installed
+   distribution's `dist.files` (`top_level.txt` is absent for uv/hatchling-built
+   wheels);
+2. deletes every `sys.modules` entry under those names **whose `__file__` lives
+   in the venv's package directories** — a name match against a stdlib module or
+   a `shim` module is left alone, and `shim` / `custom_components` /
+   `homeassistant` are never evicted by name;
+3. re-runs `importlib.invalidate_caches()`.
+
+Dropping a module never disturbs objects that were already created from it; it
+only changes what the *next* `import` returns, which is exactly what the reload
+that follows needs. Only the names in the manifest are purged, not their
+transitive dependencies.
+
+The same eviction runs on `uninstall_requirements()`, resolving the names
+*before* uv removes the dist-info (afterwards there is no metadata left to read).
+
 ## How Satisfaction Is Decided
 
 `IntegrationManager._requirement_satisfied()` parses each requirement with
@@ -35,7 +77,6 @@ venv, the presence check still forces a reinstall.
 
 `install_requirements(domain, force=True)` bypasses the check (repair path).
 `uninstall_requirements()` clears the record.
-
 ## Why the Version Lookup Is In-Process
 
 The app runs `uv run python main.py` with `UV_PROJECT_ENVIRONMENT=/data/.venv`,
@@ -64,4 +105,6 @@ circuit before any check.
 `tests/test_requirement_install.py` — satisfied specifiers skip uv, direct-URL
 requirements install once then skip, URL changes reinstall, one batched install
 command, unparsable requirements, `force=True`, failures, uninstall record
-clearance, `to_dict()` round-trip.
+clearance, `to_dict()` round-trip, and the post-install `sys.modules` eviction
+(upgraded requirement re-imported from disk, venv-only path guard, protected
+names, uninstall resolving names before the metadata is gone).

@@ -17,10 +17,13 @@ string that was installed, and everything outstanding is installed in one
 ``uv pip install`` call.
 """
 
+import asyncio
 import sys
 import sysconfig
 import tempfile
-from pathlib import Path
+import types
+from importlib.metadata import PackageNotFoundError
+from pathlib import Path, PurePosixPath
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -502,3 +505,210 @@ async def test_version_lookup_runs_off_the_event_loop(manager):
 async def test_unknown_domain_is_a_noop(manager):
     """An unknown domain logs and reports success (previous behaviour)."""
     assert await manager.install_requirements("nope") is True
+
+
+# ---------------------------------------------------------------------------
+# Module eviction after an upgrade
+#
+# ``importlib.invalidate_caches()`` only drops the finders' directory listings;
+# a module that is already in ``sys.modules`` keeps serving the file it was
+# loaded from. So installing a *newer* version of a library that an integration
+# already imported left the new integration code running against the old
+# library, and the update only took effect after restarting the app:
+#
+#   Installing findpop from https://github.com/genehand/ha-findpop
+#   Successfully installed aiofindpop==0.5.0
+#   ERROR: 'FindPopDevice' object has no attribute 'async_set_layers'
+#     custom_components/findpop/light.py, line 158
+# ---------------------------------------------------------------------------
+
+
+class _FakeDist:
+    """``importlib.metadata.Distribution`` stand-in with a ``files`` list."""
+
+    def __init__(self, files):
+        self.files = [PurePosixPath(path) for path in files]
+
+
+def _fake_module(name, file):
+    module = types.ModuleType(name)
+    module.__file__ = str(file)
+    return module
+
+
+@pytest.fixture
+def site_packages(temp_data_dir):
+    """A package directory the manager treats as its venv's site-packages."""
+    path = temp_data_dir / "site-packages"
+    (path / "fakelib").mkdir(parents=True)
+    (path / "fakelib" / "__init__.py").write_text("")
+    (path / "fakelib" / "light.py").write_text("")
+    return path
+
+
+@pytest.mark.asyncio
+async def test_upgraded_requirement_is_evicted_from_sys_modules(
+    manager, site_packages, monkeypatch
+):
+    """A re-installed requirement is re-imported from the new files on disk."""
+    manager._persistent_packages_dir = site_packages
+    monkeypatch.setattr(
+        "shim.integrations.manager.sysconfig.get_path", lambda name: str(site_packages)
+    )
+    monkeypatch.setitem(
+        sys.modules, "fakelib", _fake_module("fakelib", site_packages / "fakelib/__init__.py")
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "fakelib.light",
+        _fake_module("fakelib.light", site_packages / "fakelib/light.py"),
+    )
+    _add_info(manager, ["fakelib==2.0"])
+    fake_dist = _FakeDist(
+        [
+            "fakelib/__init__.py",
+            "fakelib/light.py",
+            "fakelib-2.0.dist-info/METADATA",
+        ]
+    )
+
+    async def fake_exec(*args, **kwargs):
+        return _FakeProc()
+
+    with patch.object(
+        IntegrationManager, "_installed_version", return_value="1.0"
+    ), patch.object(manager, "_save_integrations"), patch(
+        "shim.integrations.manager.distribution", return_value=fake_dist
+    ), patch(
+        "shim.integrations.manager.asyncio.create_subprocess_exec",
+        side_effect=fake_exec,
+    ), patch(
+        "shim.integrations.manager.importlib.invalidate_caches"
+    ):
+        assert await manager.install_requirements("test_integration") is True
+
+    assert "fakelib" not in sys.modules
+    assert "fakelib.light" not in sys.modules
+
+
+@pytest.mark.asyncio
+async def test_eviction_leaves_modules_outside_the_venv_alone(
+    manager, site_packages, monkeypatch
+):
+    """Only modules loaded from the venv are dropped; the app's own code stays.
+
+    ``homeassistant`` ships in the venv and ``shim`` does not, but neither may
+    ever be evicted - the integration re-import would then run against a second
+    generation of the compatibility layer.
+    """
+    manager._persistent_packages_dir = site_packages
+    monkeypatch.setattr(
+        "shim.integrations.manager.sysconfig.get_path", lambda name: str(site_packages)
+    )
+    stdlibish = _fake_module("fakelib", Path("/usr/lib/python3.14/fakelib.py"))
+    ha_module = _fake_module(
+        "homeassistant", site_packages / "homeassistant/__init__.py"
+    )
+    shim_module = _fake_module("shim", Path("/app/shim/__init__.py"))
+    monkeypatch.setitem(sys.modules, "fakelib", stdlibish)
+    monkeypatch.setitem(sys.modules, "homeassistant", ha_module)
+    monkeypatch.setitem(sys.modules, "shim", shim_module)
+    fake_dist = _FakeDist(
+        ["fakelib.py", "homeassistant/__init__.py", "shim/__init__.py"]
+    )
+
+    purged = await asyncio.to_thread(
+        manager._purge_installed_modules, ["fakelib==2.0", "homeassistant==1.0"]
+    )
+
+    # ``shim`` never reaches the name set: it is protected by name. The other
+    # two are name matches that fail the "lives in the venv" test.
+    assert purged == []
+    assert sys.modules["fakelib"] is stdlibish
+    assert sys.modules["homeassistant"] is ha_module
+    assert sys.modules["shim"] is shim_module
+
+
+@pytest.mark.asyncio
+async def test_satisfied_requirement_does_not_evict_modules(
+    manager, site_packages, monkeypatch
+):
+    """Nothing was installed, so the import cache is left alone."""
+    manager._persistent_packages_dir = site_packages
+    monkeypatch.setattr(
+        "shim.integrations.manager.sysconfig.get_path", lambda name: str(site_packages)
+    )
+    module = _fake_module("fakelib", site_packages / "fakelib/__init__.py")
+    monkeypatch.setitem(sys.modules, "fakelib", module)
+    _add_info(manager, ["fakelib==2.0"])
+
+    with patch.object(
+        IntegrationManager, "_installed_version", return_value="2.0"
+    ), patch.object(manager, "_save_integrations"), patch(
+        "shim.integrations.manager.asyncio.create_subprocess_exec"
+    ) as exec_mock:
+        assert await manager.install_requirements("test_integration") is True
+
+    exec_mock.assert_not_called()
+    assert sys.modules["fakelib"] is module
+
+
+@pytest.mark.asyncio
+async def test_uninstall_evicts_modules_resolved_before_the_metadata_is_gone(
+    manager, site_packages, monkeypatch
+):
+    """The top-level names are read *before* uv removes the dist-info."""
+    manager._persistent_packages_dir = site_packages
+    monkeypatch.setattr(
+        "shim.integrations.manager.sysconfig.get_path", lambda name: str(site_packages)
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "fakelib",
+        _fake_module("fakelib", site_packages / "fakelib/__init__.py"),
+    )
+    info = _add_info(manager, ["fakelib==2.0"])
+    info.installed_requirements = ["fakelib==2.0"]
+    uninstalled = []
+
+    async def fake_exec(*args, **kwargs):
+        if "uninstall" in args:
+            uninstalled.append(args)
+        return _FakeProc()
+
+    def fake_distribution(name):
+        if uninstalled:
+            # uv has removed the dist-info by now.
+            raise PackageNotFoundError(name)
+        return _FakeDist(["fakelib/__init__.py"])
+
+    with patch.object(manager, "_save_integrations"), patch(
+        "shim.integrations.manager.distribution", side_effect=fake_distribution
+    ), patch(
+        "shim.integrations.manager.asyncio.create_subprocess_exec",
+        side_effect=fake_exec,
+    ), patch(
+        "shim.integrations.manager.importlib.invalidate_caches"
+    ):
+        assert await manager.uninstall_requirements("test_integration") is True
+
+    assert uninstalled
+    assert "fakelib" not in sys.modules
+
+
+def test_top_level_names_skips_metadata_and_non_import_names(manager):
+    """Dist-info members and console scripts are not import names."""
+    dist = _FakeDist(
+        [
+            "fakelib/__init__.py",
+            "fakelib-2.0.dist-info/METADATA",
+            "fakelib-2.0.data/scripts/fakelib",
+            "../../../bin/fakelib",
+            "_speedups.cpython-314-x86_64-linux-gnu.so",
+            "homeassistant/__init__.py",
+        ]
+    )
+    with patch("shim.integrations.manager.distribution", return_value=dist):
+        names = manager._top_level_names(["fakelib==2.0"])
+
+    assert names == {"fakelib", "_speedups"}
