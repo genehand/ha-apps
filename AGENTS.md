@@ -23,8 +23,15 @@ This repository contains Home Assistant apps (formerly 'add-ons').
   `rootfs/etc/s6-overlay/s6-rc.d/<service>/{run,type,notification-fd,finish,dependencies}`
   (service names here: `dasher`, `shack`, `soloist` — note these are *not* the
   `app-` prefixed slugs) **plus** an entry named after the service in
-  `rootfs/etc/s6-overlay/s6-rc.d/user/contents.d/`. A new app that is missing the
+  `rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/`. A new app that is missing the
   `contents.d` entry is never started.
+- **The user bundle goes in `user-bundles.d`, never in `s6-rc.d/user`.** s6-overlay
+  3.2.3.2 (both `base-python` and `base-debian` ship it now) reads `user` from
+  `/etc/s6-overlay/user-bundles.d` and only accepts `s6-rc.d/user` as a deprecated
+  fallback that logs a warning on every start. They are mutually exclusive: while
+  `s6-rc.d/user` exists, `rc.init` ignores `user-bundles.d` entirely, so leaving both
+  behind means one of them silently does nothing. Service definitions still stay in
+  `s6-rc.d/<service>/`; only the `contents.d` entry moves.
 
 ## Per-App Documentation
 

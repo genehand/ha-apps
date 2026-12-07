@@ -74,5 +74,18 @@ lacks a suitable version of; `pyric` is sdist-only today and builds fine.
 
 The app runs under s6-overlay: the service is `rootfs/etc/s6-overlay/s6-rc.d/shack/`
 (`run`, `type`, `notification-fd`, `finish`, `dependencies`) and it must be listed in
-`rootfs/etc/s6-overlay/s6-rc.d/user/contents.d/`. The `run` script's shebang is
+`rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/`. The `run` script's shebang is
 `#!/command/with-contenv bashio` — that shebang *is* the bashio loader.
+
+The bundle lives in `user-bundles.d`, not next to the service in `s6-rc.d`: s6-overlay
+3.2.3.2 (what `base-python:3.14-alpine3.24` ships) reads `user` from
+`/etc/s6-overlay/user-bundles.d` and only accepts the old `s6-rc.d/user` location as a
+deprecated fallback. The two are mutually exclusive — `rc.init` blanks the bundle
+directory whenever `s6-rc.d/user` exists, so a leftover old-layout directory silently
+drops everything in `user-bundles.d` and the app never starts. The `type` file is not in
+this repo because the base image ships an identical one at the new location; only
+`contents.d` is ours.
+
+Do not move this onto a base image older than 3.2.3.2: 3.2.3.0 (`base-debian:trixie`
+before its August 2026 refresh) does not read `user-bundles.d` at all, so services listed
+only there would not start.
