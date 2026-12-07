@@ -12,6 +12,7 @@ from paho.mqtt.client import Client
 from config import Config
 from mqtt_bridge import MqttBridge
 from shim import ShimManager, __version__
+from shim.logging import IntegrationIssueFilter
 from shim.web import WebUI
 
 # Configuration paths
@@ -55,6 +56,9 @@ def setup_logging(
         )
     )
     root_logger.addHandler(handler)
+    # Issues reported against an installed integration are DEBUG, not WARNING
+    # (see IntegrationIssueFilter); the handler is where they get demoted.
+    handler.addFilter(IntegrationIssueFilter())
 
     # Also configure the shack logger for backwards compatibility
     shack_logger = logging.getLogger("shack")

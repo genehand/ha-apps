@@ -24,7 +24,7 @@ import aiohttp
 import voluptuous as vol
 
 from ..http import github_session
-from ..logging import get_logger
+from ..logging import detected_issue_level, get_logger
 
 _LOGGER = get_logger(__name__)
 
@@ -91,17 +91,24 @@ def _report_deprecated_mapping_use(owner: type, what: str) -> None:
     per call site for a custom integration; this does the same without needing
     the frame helper. ``as_dict()``, attribute access and comparing two device
     infos are not deprecated, and are not reported.
+
+    The level follows ``detected_issue_level``: the offending line is almost
+    always integration code (``DEBUG``), while a use from ``shim/`` is a
+    regression here and is reported at ``WARNING``.
     """
     try:
         caller = sys._getframe(2)
-        location = f"{caller.f_code.co_filename}:{caller.f_lineno}"
+        caller_filename = caller.f_code.co_filename
+        location = f"{caller_filename}:{caller.f_lineno}"
     except ValueError:  # pragma: no cover - no caller frame (repr/eval contexts)
+        caller_filename = ""
         location = ""
     key = (owner.__name__, what, location)
     if key in _deprecated_mapping_reports:
         return
     _deprecated_mapping_reports.add(key)
-    _LOGGER.warning(
+    _LOGGER.log(
+        detected_issue_level(caller_filename),
         "Detected code that %s, which is deprecated as device infos are "
         "dataclasses. This will stop working in Home Assistant 2027.12",
         what,
@@ -1121,20 +1128,30 @@ class DeviceRegistry:
                 )
 
     async def _republish_device_discovery(self, device):
-        """Republish MQTT discovery for all entities of a device."""
+        """Republish MQTT discovery for all entities of a device.
+
+        The identifiers are read through :func:`shim.entity.get_device_info_attr`
+        (attribute access, ``UNDEFINED`` -> default) rather than the deprecated
+        dict protocol: HA 2026.12 reports ``DeviceInfo.get()`` once per call site
+        and removes the mapping surface in 2027.12.
+        """
         try:
             loader = self.hass.data.get("integration_loader")
             if not loader:
                 return
 
+            from shim.entity import get_device_info_attr  # noqa: PLC0415 - lazy
+
             all_entities = loader.get_entities()
             for entity in all_entities:
                 device_info = getattr(entity, "device_info", None)
-                if device_info and hasattr(device_info, "get"):
-                    identifiers = device_info.get("identifiers", set())
-                    if device.identifiers == identifiers:
-                        if hasattr(entity, "_publish_mqtt_discovery"):
-                            await entity._publish_mqtt_discovery()
+                if not device_info:
+                    continue
+                identifiers = get_device_info_attr(device_info, "identifiers", set())
+                if device.identifiers == identifiers and hasattr(
+                    entity, "_publish_mqtt_discovery"
+                ):
+                    await entity._publish_mqtt_discovery()
         except Exception:
             pass
 

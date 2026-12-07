@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from paho.mqtt.client import Client, MQTTMessage
 
-from config import get_addon_slug, send_persistent_notification
+from config import get_addon_slug
 from .logging import get_logger
 from .hass import HomeAssistant
 from .models import ConfigEntry
@@ -1165,9 +1165,16 @@ class ShimManager:
                 f"config entries loaded successfully"
             )
 
-            # Send persistent notification if there were failures
+            # Summarise failures in one place; each one was already logged
+            # above with its traceback, this is the at-a-glance list.
             if failures:
-                await self._send_failure_notification(failures)
+                details = "; ".join(
+                    f"{domain} ({entry_id}): {error}"
+                    for domain, entry_id, error in failures
+                )
+                _LOGGER.error(
+                    f"Integration setup failures ({len(failures)}): {details}"
+                )
 
     async def _setup_integration_with_semaphore(self, entry: ConfigEntry) -> bool:
         """Setup an integration with semaphore-controlled concurrency.
@@ -1180,39 +1187,6 @@ class ShimManager:
         """
         async with self._setup_semaphore:
             return await self._integration_loader.setup_integration(entry)
-
-    async def _send_failure_notification(
-        self, failures: List[tuple[str, str, str]]
-    ) -> None:
-        """Send a persistent notification to HA about integration setup failures.
-
-        Args:
-            failures: List of (domain, entry_id, error_message) tuples.
-        """
-        if not failures:
-            return
-
-        total = len(failures)
-        title = f"Shack: {total} integration setup failure{'s' if total > 1 else ''}"
-
-        # Build message with list of failed integrations
-        lines = []
-        for domain, entry_id, error in failures[:10]:
-            lines.append(f"- **{domain}**: {error}")
-
-        if total > 10:
-            lines.append(f"\n... and {total - 10} more")
-
-        message = "\n".join(lines)
-
-        # Run in executor since send_persistent_notification is synchronous
-        await asyncio.get_event_loop().run_in_executor(
-            None,
-            send_persistent_notification,
-            message,
-            title,
-            "shack_setup_failures",  # notification_id - replaces previous notification
-        )
 
     async def _initial_update_check(self) -> None:
         """Check for updates on startup and send notification if any found.

@@ -58,6 +58,15 @@ supported surface and are not reported. That includes the `ATTR_*` names in
 machinery, so an integration importing `ATTR_MODEL` sees the warning without
 the shim doing anything. See `tests/test_device_info.py`.
 
+The shim's own code never trips that warning: it reads device infos either by
+attribute or through `shim.entity.get_device_info_attr` (which falls back to
+`.get` only for a real `dict`). A `DeviceInfo.get(...)` line in the log is
+therefore integration code, or the shim has regressed — `tests/test_device_registry.py
+::TestRepublishDeviceDiscovery` guards the one place that used to be. The report
+follows the logging policy in [`code-style.md`](code-style.md): `DEBUG` when the
+use is integration code, `WARNING` when it comes from `shim/`
+(`tests/test_logging.py`).
+
 The pre-2026.11 mapping surface still works, because integrations written
 against the `TypedDict` use it: `info["name"]`, `.get`, `.update`, `**info`,
 `"name" in info`. Item access to an *unset* field raises `KeyError`, like

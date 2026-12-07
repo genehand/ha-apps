@@ -15,6 +15,8 @@ itself has to behave like HA's:
   way ``ConfigEntry._async_process_on_unload`` expects.
 """
 
+import asyncio
+import logging
 import sys
 import tempfile
 from pathlib import Path
@@ -580,3 +582,123 @@ class TestGetOrCreateFromInfo:
         assert updated.sw_version == "2.0"
         assert updated.name == "Kitchen"
         assert updated.manufacturer == "Acme"
+
+
+class TestRepublishDeviceDiscovery:
+    """A renamed device republishes discovery for the entities it owns.
+
+    The entity lookup used to read ``device_info.get("identifiers")``, which HA
+    2026.12 reports as deprecated dict-style access (removed in 2027.12).
+    """
+
+    @staticmethod
+    def _loader(entities):
+        class Loader:
+            def get_entities(self):
+                return entities
+
+        return Loader()
+
+    @staticmethod
+    def _entity(device_info, published):
+        class Entity:
+            async def _publish_mqtt_discovery(self):
+                published.append(self)
+
+        # Set after the class body: a class body cannot close over the argument.
+        Entity.device_info = device_info
+        return Entity()
+
+    @staticmethod
+    def _deprecation_warnings(caplog):
+        return [
+            record
+            for record in caplog.records
+            if "deprecated as device infos are dataclasses" in record.getMessage()
+        ]
+
+    async def test_device_info_is_read_by_attribute(self, devices, caplog):
+        """No ``DeviceInfo.get()`` deprecation, and the entity is republished."""
+        from shim.stubs import helpers as helpers_stub
+
+        dr, registry = devices
+        device = registry.async_get_or_create(
+            config_entry_id="entry1", identifiers={("d", "1")}, name="Kitchen"
+        )
+        published = []
+        registry.hass.data["integration_loader"] = self._loader(
+            [
+                self._entity(
+                    dr.DeviceInfo(identifiers={("d", "1")}, name="Kitchen"),
+                    published,
+                )
+            ]
+        )
+
+        # The report de-duplicates per call site, process-wide.
+        helpers_stub._deprecated_mapping_reports.clear()
+        with caplog.at_level(logging.WARNING):
+            await registry._republish_device_discovery(device)
+
+        assert len(published) == 1
+        assert self._deprecation_warnings(caplog) == []
+
+    async def test_plain_dict_device_info_still_matches(self, devices):
+        """Integrations may set ``device_info`` as a dict; it keeps working."""
+        _dr, registry = devices
+        device = registry.async_get_or_create(
+            config_entry_id="entry1", identifiers={("d", "2")}, name="Shed"
+        )
+        published = []
+        registry.hass.data["integration_loader"] = self._loader(
+            [self._entity({"identifiers": {("d", "2")}, "name": "Shed"}, published)]
+        )
+
+        await registry._republish_device_discovery(device)
+
+        assert len(published) == 1
+
+    async def test_device_without_identifiers_neither_matches_nor_raises(
+        self, devices, caplog
+    ):
+        """An ``UNDEFINED``/absent identifiers field is not an error."""
+        from shim.stubs import helpers as helpers_stub
+
+        dr, registry = devices
+        device = registry.async_get_or_create(
+            config_entry_id="entry1", identifiers={("d", "3")}, name="Attic"
+        )
+        published = []
+        registry.hass.data["integration_loader"] = self._loader(
+            [self._entity(dr.DeviceInfo(name="Attic"), published)]
+        )
+
+        helpers_stub._deprecated_mapping_reports.clear()
+        with caplog.at_level(logging.WARNING):
+            await registry._republish_device_discovery(device)
+
+        assert published == []
+        assert self._deprecation_warnings(caplog) == []
+
+    async def test_rename_schedules_a_republish(self, devices):
+        """``async_update_device`` republishes when the name actually changes."""
+        dr, registry = devices
+        device = registry.async_get_or_create(
+            config_entry_id="entry1", identifiers={("d", "4")}, name="Old"
+        )
+        published = []
+        republished = asyncio.Event()
+
+        class Entity:
+            device_info = dr.DeviceInfo(identifiers={("d", "4")}, name="New")
+
+            async def _publish_mqtt_discovery(self):
+                published.append(self)
+                republished.set()
+
+        registry.hass.data["integration_loader"] = self._loader([Entity()])
+
+        registry.async_update_device(device.id, name="New")
+        await asyncio.wait_for(republished.wait(), timeout=1)
+
+        assert len(published) == 1

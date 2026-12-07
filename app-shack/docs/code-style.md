@@ -43,3 +43,32 @@ logger.info("General information")
 logger.warning("Warning messages")
 logger.error("Error messages with exception info")
 ```
+
+### Levels for issues detected in someone else's code
+
+An issue detected *in an integration* is `DEBUG`; an issue detected *in this app*
+is `WARNING`. Nothing an installed integration does is actionable here — it is
+third-party, and Shack has no issue tracker to forward a report to — so a
+`WARNING` in the log is a claim about `shim/`, and that is the only reading that
+stays useful.
+
+`shim.logging.detected_issue_level(filename)` implements that split for a report
+that names a calling file (`shim/stubs/helpers.py` uses it for the deprecated
+device-info mapping surface). For upstream Home Assistant reports —
+`helpers/deprecation.py` ("The deprecated constant X was used from dyson_local…")
+and `helpers/frame.py` ("Detected that custom integration 'x'…") — the level is
+decided in `IntegrationIssueFilter`, installed on the log handler in `main.py`:
+it demotes the record to `DEBUG` when the innermost frame that is neither
+logging plumbing nor upstream HA belongs to an integration, and drops it unless
+debug logging is on for the reporting logger. A record that cannot be traced to
+an integration (upstream's "no integration found" branch, i.e. the shim tripped
+it) is left at `WARNING`.
+
+To see the demoted reports, enable debug for the reporting logger rather than
+the whole app:
+
+```yaml
+integration_log_levels:
+  homeassistant.const: DEBUG
+  homeassistant.helpers.deprecation: DEBUG
+```
