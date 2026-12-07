@@ -12,7 +12,7 @@ import probatio
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.field_visibility import VISIBLE_SCHEMA, get_hidden_fields
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType
+from homeassistant.helpers.typing import Undefined
 from .logging import get_logger
 from .models import ConfigEntry, callback
 
@@ -656,15 +656,15 @@ class ConfigFlow(metaclass=ConfigFlowMeta):
         self,
         entry: ConfigEntry,
         *,
-        unique_id: Union[str, None, UndefinedType],
-        title: Union[str, UndefinedType],
-        data: Union[Dict[str, Any], UndefinedType],
-        data_updates: Union[Dict[str, Any], UndefinedType],
-        options: Union[Dict[str, Any], UndefinedType],
+        unique_id: Union[str, None, Undefined],
+        title: Union[str, Undefined],
+        data: Union[Dict[str, Any], Undefined],
+        data_updates: Union[Dict[str, Any], Undefined],
+        options: Union[Dict[str, Any], Undefined],
     ) -> bool:
         """Update a config entry from a flow; returns True if anything changed."""
-        if data_updates is not UNDEFINED:
-            if data is not UNDEFINED:
+        if data_updates is not Undefined:
+            if data is not Undefined:
                 raise ValueError("Cannot set both data and data_updates")
             data = {**entry.data, **data_updates}
 
@@ -675,16 +675,16 @@ class ConfigFlow(metaclass=ConfigFlowMeta):
             ("data", data),
             ("options", options),
         ):
-            if value is not UNDEFINED:
+            if value is not Undefined:
                 updates[key] = value
         return self.hass.config_entries.async_update_entry(entry, **updates)
 
     def _async_abort_after_update(
-        self, reason: Union[str, UndefinedType]
+        self, reason: Union[str, Undefined]
     ) -> Dict[str, Any]:
         """Build the abort result for a finished reauth/reconfigure flow."""
         translation_domain: Optional[str] = None
-        if reason is UNDEFINED:
+        if reason is Undefined:
             if self.source == SOURCE_RECONFIGURE:
                 reason = "reconfigure_successful"
             else:
@@ -696,12 +696,12 @@ class ConfigFlow(metaclass=ConfigFlowMeta):
         self,
         entry: ConfigEntry,
         *,
-        unique_id: Union[str, None, UndefinedType] = UNDEFINED,
-        title: Union[str, UndefinedType] = UNDEFINED,
-        data: Union[Dict[str, Any], UndefinedType] = UNDEFINED,
-        data_updates: Union[Dict[str, Any], UndefinedType] = UNDEFINED,
-        options: Union[Dict[str, Any], UndefinedType] = UNDEFINED,
-        reason: Union[str, UndefinedType] = UNDEFINED,
+        unique_id: Union[str, None, Undefined] = Undefined,
+        title: Union[str, Undefined] = Undefined,
+        data: Union[Dict[str, Any], Undefined] = Undefined,
+        data_updates: Union[Dict[str, Any], Undefined] = Undefined,
+        options: Union[Dict[str, Any], Undefined] = Undefined,
+        reason: Union[str, Undefined] = Undefined,
     ) -> Dict[str, Any]:
         """Update a config entry and finish the flow without reloading it."""
         self.__async_update(
@@ -718,12 +718,12 @@ class ConfigFlow(metaclass=ConfigFlowMeta):
         self,
         entry: ConfigEntry,
         *,
-        unique_id: Union[str, None, UndefinedType] = UNDEFINED,
-        title: Union[str, UndefinedType] = UNDEFINED,
-        data: Union[Dict[str, Any], UndefinedType] = UNDEFINED,
-        data_updates: Union[Dict[str, Any], UndefinedType] = UNDEFINED,
-        options: Union[Dict[str, Any], UndefinedType] = UNDEFINED,
-        reason: Union[str, UndefinedType] = UNDEFINED,
+        unique_id: Union[str, None, Undefined] = Undefined,
+        title: Union[str, Undefined] = Undefined,
+        data: Union[Dict[str, Any], Undefined] = Undefined,
+        data_updates: Union[Dict[str, Any], Undefined] = Undefined,
+        options: Union[Dict[str, Any], Undefined] = Undefined,
+        reason: Union[str, Undefined] = Undefined,
         reload_even_if_entry_is_unchanged: bool = True,
     ) -> Dict[str, Any]:
         """Update a config entry, schedule a reload and finish the flow."""

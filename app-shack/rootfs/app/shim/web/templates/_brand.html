@@ -1,0 +1,29 @@
+{#
+  Brand mark for an integration.
+
+  Callers pass the URL prefix as well as the domain because the templates are
+  served from two depths: the index page uses ``brands/`` and the detail page
+  ``../brands/`` (see docs/web-ingress.md — everything stays relative so HA
+  ingress keeps working).
+
+  Two <img> tags are rendered so the manual theme toggle decides which one is
+  visible without a round trip: ``[data-theme="dark"]`` hides the light image.
+  The server resolves the dark file with the CDN's fallback chain, so a brand
+  dir that only ships ``icon.png`` still works. When neither loads (no brand
+  dir and no CDN entry) the letter mark underneath takes over.
+#}
+{% macro brand_mark(domain, image, dark_image, name='', base='brands/', size=40, extra_class='') -%}
+<span class="brand-mark{{ ' ' ~ extra_class if extra_class else '' }}" style="--brand-size: {{ size }}px; --brand-font-size: {{ (size * 0.45) | round | int }}px;">
+  <img class="brand-img brand-img-light"
+       src="{{ base }}{{ domain }}/{{ image }}"
+       alt=""
+       loading="lazy"
+       onerror="this.closest('.brand-mark').classList.add('brand-missing')">
+  <img class="brand-img brand-img-dark"
+       src="{{ base }}{{ domain }}/{{ dark_image }}"
+       alt=""
+       loading="lazy"
+       onerror="this.closest('.brand-mark').classList.add('brand-missing')">
+  <span class="brand-initials" aria-hidden="true">{{ (name or domain)[:1] | upper }}</span>
+</span>
+{%- endmacro %}

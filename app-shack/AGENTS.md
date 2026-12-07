@@ -47,6 +47,7 @@ shim/
 │   ├── coordinator.py   # DataUpdateCoordinator, UpdateFailed
 │   ├── helpers.py       # device_registry, config_validation, selector, etc.
 │   ├── components.py    # alarm_control_panel, cover, mqtt, image, etc.
+│   ├── loader.py        # homeassistant.loader: issue reporting for helpers.frame
 │   ├── oauth2.py        # OAuth2 flow with PKCE, token refresh, JWT
 │   └── application_credentials.py  # HA Application Credentials component
 ├── entity.py            # Entity base classes and EntityDescription
@@ -110,8 +111,8 @@ Two rules follow, and they are the ones people get wrong:
   loads them from the wheel — never by copying upstream code in.
 
 → [`docs/upstream-tier.md`](docs/upstream-tier.md) for the tier table, how to adopt a
-module (`scripts/scan_upstream.py`), known blockers, the 2026.11 status, and pin bump
-policy.
+module (`scripts/scan_upstream.py`), known blockers, the integration-facing surface the
+pin exposes (and what it deprecates), and pin bump policy.
 
 ## Integration Code Policy
 

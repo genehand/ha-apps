@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_brand.html" import brand_mark %}
 
 {% block title %}HA Shack{% endblock %}
 {% block header_title %}🏚️ HA Shack{% endblock %}
@@ -84,20 +85,23 @@
             {% for integration in integrations %}
             <article class="integration-item {{ 'enabled' if integration.enabled else 'disabled' }}">
                 <div class="integration-row" style="display: flex; justify-content: space-between; align-items: center;">
-                    <div style="flex: 1; min-width: 0;">
-                        <h5 style="margin-bottom: 0.25rem;">
-                            <span class="status-indicator {{ 'status-enabled' if integration.enabled else 'status-disabled' }}"></span>
-                            {{ integration.name }}
-                            {% if integration.update_available %}
-                            <span class="update-badge">Update: {{ integration.latest_version }}</span>
-                            {% endif %}
-                        </h5>
-                        <p class="pico-color-muted" style="margin-bottom: 0.25rem;">{{ integration.description or 'No description' }}</p>
-                        <div class="integration-meta">
-                            Version: {{ integration.version }}
-                            {% if integration.source != 'hacs_default' %}
-                            | Source: {{ integration.source }}
-                            {% endif %}
+                    <div style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.75rem;">
+                        {{ brand_mark(integration.domain, 'icon.png', 'dark_icon.png', integration.name, 'brands/', 40) }}
+                        <div style="flex: 1; min-width: 0;">
+                            <h5 style="margin-bottom: 0.25rem;">
+                                <span class="status-indicator {{ 'status-enabled' if integration.enabled else 'status-disabled' }}"></span>
+                                {{ integration.name }}
+                                {% if integration.update_available %}
+                                <span class="update-badge">Update: {{ integration.latest_version }}</span>
+                                {% endif %}
+                            </h5>
+                            <p class="pico-color-muted" style="margin-bottom: 0.25rem;">{{ integration.description or 'No description' }}</p>
+                            <div class="integration-meta">
+                                Version: {{ integration.version }}
+                                {% if integration.source != 'hacs_default' %}
+                                | Source: {{ integration.source }}
+                                {% endif %}
+                            </div>
                         </div>
                     </div>
                     <div class="button-group" style="display: flex; gap: 0.5rem; flex-shrink: 0;">

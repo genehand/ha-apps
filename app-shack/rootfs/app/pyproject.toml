@@ -1,6 +1,6 @@
 [project]
 name = "app-shack"
-version = "0.17.4"
+version = "0.18.0"
 description = "Home Assistant compatibility layer for running integrations outside of HA"
 requires-python = ">=3.14.2"
 dependencies = [
@@ -10,7 +10,7 @@ dependencies = [
     # reimplemented under shim/. Pin exactly: that surface is internal API and
     # moves every release, so the version *is* the contract. Bump deliberately
     # (edit the pin, uv lock, run the suite), never float it.
-    "homeassistant==2026.11.3",
+    "homeassistant==2026.12.1",
     # Transitive dep of homeassistant (home-assistant-bluetooth==2.0.0 requires
     # habluetooth>=4.0, uncapped), pinned down to a release that ships wheels.
     # habluetooth 7.2.2 was published sdist-only, so the image build had to

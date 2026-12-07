@@ -1294,6 +1294,63 @@ class TestEventEntity:
         assert desc.custom_field == "modified"
 
 
+class TestButtonEventTypes:
+    """HA 2026.12 revised the standard button event types.
+
+    The constants come from the wheel's ``components/event/const.py`` (loaded by
+    path, since the component package is synthetic here), so these assert that
+    the shim exposes the revision rather than the pre-2026.12 set.
+    """
+
+    def test_gesture_types_are_available(self):
+        """SINGLE_PRESS and MULTI_PRESS are the new gesture layer."""
+        from homeassistant.components.event import ButtonEventType
+
+        assert ButtonEventType.SINGLE_PRESS == "single_press"
+        assert ButtonEventType.MULTI_PRESS == "multi_press"
+        # Physical edges stay.
+        assert ButtonEventType.PRESS_START == "press_start"
+        assert ButtonEventType.PRESS_END == "press_end"
+
+    def test_press_count_attribute(self):
+        """``ATTR_PRESS_COUNT`` replaces ``ATTR_MULTI_PRESS_COUNT``."""
+        from homeassistant.components.event import ATTR_PRESS_COUNT
+
+        assert ATTR_PRESS_COUNT == "press_count"
+
+    def test_deprecated_multi_press_count_still_resolves(self):
+        """Integrations on the old constant keep working until 2027.5."""
+        from homeassistant.components.event import ATTR_MULTI_PRESS_COUNT
+
+        assert ATTR_MULTI_PRESS_COUNT == "multi_press_count"
+
+    def test_deprecated_members_are_still_members(self):
+        """MULTI_PRESS_ONGOING/END stay addressable until 2027.5."""
+        from homeassistant.components.event import ButtonEventType
+
+        assert ButtonEventType.MULTI_PRESS_END == "multi_press_end"
+        assert ButtonEventType.MULTI_PRESS_ONGOING == "multi_press_ongoing"
+
+    def test_a_button_event_can_fire_the_new_types(self):
+        """An event entity accepts them in ``event_types`` and fires them."""
+        from shim.platforms.event import ButtonEventType, EventEntity
+
+        class ButtonEvent(EventEntity):
+            def __init__(self):
+                self._attr_unique_id = "remote_button"
+                self._attr_name = "Remote Button"
+                self._attr_event_types = [
+                    ButtonEventType.SINGLE_PRESS,
+                    ButtonEventType.MULTI_PRESS,
+                ]
+
+        entity = ButtonEvent()
+        entity._trigger_event(ButtonEventType.MULTI_PRESS, {"press_count": 2})
+        attrs = entity.extra_state_attributes
+        assert attrs["event_type"] == ButtonEventType.MULTI_PRESS
+        assert attrs["press_count"] == 2
+
+
 class TestTextEntityStateAndAvailable:
     """Tests for text entity state and available properties."""
 

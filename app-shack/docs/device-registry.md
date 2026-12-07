@@ -43,11 +43,20 @@ abort the rest of the platform setup.
 ## `DeviceInfo` (HA 2026.11)
 
 `DeviceInfo` and `ChildDeviceInfo` are dataclasses, not `TypedDict`s. A field
-that was never set is `UNDEFINED` (the upstream sentinel from
+that was never set is `Undefined` (the upstream sentinel from
 `homeassistant.helpers.typing`), not `None`; `None` is a value like any other.
 `as_dict()` returns only the set fields, and `async_get_or_create_from_info()`
 applies exactly those to the existing row (which is why re-registering a
 `DeviceInfo` with only `identifiers` no longer clears the name/manufacturer).
+
+HA 2026.12 deprecated the mapping surface itself (removed in 2027.12), so the
+shim now logs upstream's warning, once per call site, for every use:
+`info["name"]`, `info["name"] = ...`, `"name" in info`, `.get`, `.keys`,
+`.items`, `.update`, and `**info`. `as_dict()` and attribute access are the
+supported surface and are not reported. That includes the `ATTR_*` names in
+`homeassistant.const`: they resolve through the wheel's own deprecation
+machinery, so an integration importing `ATTR_MODEL` sees the warning without
+the shim doing anything. See `tests/test_device_info.py`.
 
 The pre-2026.11 mapping surface still works, because integrations written
 against the `TypedDict` use it: `info["name"]`, `.get`, `.update`, `**info`,

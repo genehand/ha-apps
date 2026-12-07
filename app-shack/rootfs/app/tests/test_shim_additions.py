@@ -305,11 +305,24 @@ class TestHelpersTyping:
     """
 
     def test_undefined_importable(self):
-        """UNDEFINED is importable and is the UndefinedType singleton."""
-        from homeassistant.helpers.typing import UNDEFINED, UndefinedType
+        """Undefined is the sentinel; UNDEFINED/UndefinedType still resolve.
 
+        HA 2026.12 renamed the sentinel to ``Undefined`` (typing_extensions
+        ``sentinel``) and kept ``UNDEFINED`` and ``UndefinedType`` as deprecated
+        aliases until 2027.12. Integrations written against either name must keep
+        working, and the old ``isinstance`` check must still pass - the alias
+        resolves to the same object, so ``is`` comparisons in the shim and in
+        integrations see one sentinel. The deprecation is reported through the
+        logger from an integration frame, not through ``warnings``, so there is
+        nothing to assert with ``pytest.warns``.
+        """
+        from homeassistant.helpers.typing import UNDEFINED, UndefinedType
+        from homeassistant.helpers.typing import Undefined
+
+        assert UNDEFINED is Undefined
+        # Upstream's metaclass keeps isinstance() working for the old name.
         assert isinstance(UNDEFINED, UndefinedType)
-        assert UNDEFINED is UndefinedType._singleton
+        assert not isinstance(object(), UndefinedType)
 
     def test_type_aliases_importable(self):
         """All upstream type aliases are exposed."""

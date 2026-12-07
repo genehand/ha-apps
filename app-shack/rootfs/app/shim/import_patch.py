@@ -21,6 +21,7 @@ from .stubs import (
     create_helpers_stubs,
     create_components_stubs,
     create_additional_stubs,
+    create_loader_stub,
 )
 
 _LOGGER = get_logger(__name__)
@@ -37,7 +38,7 @@ _LOGGER = get_logger(__name__)
 #   helpers.selector           +86 modules, same
 #   helpers.event              pulls helpers.template plus the real
 #                              device/entity registries and loader (model layer)
-#   helpers.translation, .frame, .script_variables   need homeassistant.loader
+#   helpers.translation, .script_variables   need homeassistant.loader
 #   helpers.update_coordinator, .restore_state   full model layer
 #   helpers.service_info.*     pull data_entry_flow
 #   components.<anything>      pull the full model layer (and entity_platform)
@@ -93,6 +94,11 @@ UPSTREAM_HELPER_MODULES = (
     # data_entry_flow.Required/Optional store their ``visible`` condition through
     # it and the shim strips hidden fields before a step sees them.
     "field_visibility",
+    # helpers.frame is not adopted for its own sake: issue_registry imports it at
+    # module scope since 2026.12, and deprecation reports walk the stack through
+    # it. Its `homeassistant.loader` import is answered by a stub (see
+    # ``stubs/loader.py``), so the module is kept rather than stubbed.
+    "frame",
 )
 
 
@@ -251,6 +257,10 @@ class ImportPatcher:
         create_coordinator_stubs(self._hass, homeassistant, entity)
         create_components_stubs(self._hass, homeassistant, self._get_platforms())
         create_additional_stubs(self._hass, homeassistant)
+        # Before the adopted helpers below: helpers.frame (imported by
+        # helpers.issue_registry since HA 2026.12) does
+        # ``from homeassistant.loader import ...`` at module scope.
+        create_loader_stub(homeassistant)
 
         # create_helpers_stubs() rebuilds homeassistant.helpers from scratch, so
         # the upstream helpers path is attached after it runs. With a __path__
@@ -292,6 +302,18 @@ class ImportPatcher:
         for full_name, module in upstream_helpers.items():
             setattr(homeassistant.helpers, full_name.rpartition(".")[2], module)
         sys.modules.update(upstream_helpers)
+
+        # helpers.frame (which HA 2026.12 imports from issue_registry at module
+        # scope) raises "Frame helper not set up" from report_usage until it has
+        # the hass instance; upstream does this in bootstrap.async_setup_hass.
+        # Adopted helpers report deprecated usage through it, so integrations get
+        # a warning instead of a RuntimeError. Skipped for the non-shim hass a
+        # few tests patch with: report_usage hands its work to hass.loop, which
+        # a stand-in cannot provide.
+        from .hass import HomeAssistant  # noqa: PLC0415 - avoid an import cycle
+
+        if isinstance(self._hass, HomeAssistant):
+            upstream_helpers["homeassistant.helpers.frame"].async_setup(self._hass)
 
         # Patch aiohttp response json for lenient parsing of error responses
         self._patch_aiohttp_response_json()

@@ -44,6 +44,19 @@ a form that works here. If it does not, prefer a stub over a hand-copy:
   `home_assistant_bluetooth` / `habluetooth` packages) instead of look-alikes, while
   the `homeassistant.components.bluetooth` functions answer "no adapter here".
 
+## Model-layer stubs that are not components
+
+Most stubs stand in for a `homeassistant.components.*` module. One stands in for a
+top-level module instead, because an adopted helper imports it at module scope and
+the wheel's own file needs the model layer:
+
+- **`homeassistant.loader`** (`stubs/loader.py`, HA 2026.12). `helpers.frame`
+  imports `Integration`, `async_get_issue_integration` and
+  `async_suggest_report_issue` from it, and `helpers.deprecation` imports the
+  report helper on every deprecated-name report. The stub carries only that
+  surface and answers the way upstream answers for a custom integration without
+  an issue tracker. See [`upstream-tier.md`](upstream-tier.md#known-blockers).
+
 ## Third-party placeholders
 
 A stub is normally a `homeassistant.*` module. The exception is a package that

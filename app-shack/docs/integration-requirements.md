@@ -12,6 +12,27 @@ start (disabled ones too, so their config flows work). That is why the
 "is this already installed?" check has to be exact: anything it gets wrong is
 re-installed on every boot.
 
+## What an Integration Sees in the Venv
+
+The real `homeassistant/__init__.py` calls `httpx2.alias_httpx()` and probatio's
+`install_as_voluptuous()` at import time, so it owns those `sys.modules` entries
+before any integration code runs (the patcher imports a wheel module, so this
+happens at startup):
+
+| `import …` | resolves to |
+|---|---|
+| `httpx`, `httpcore` | `httpx2`, `httpcore2` |
+| `voluptuous` | `probatio`'s compatibility shim |
+
+That is deliberate — HA's own code and third-party libraries have to share one set
+of transport classes and exceptions. The corollary bites when reading a manifest:
+`httpx`/`httpcore` are **not distributions here** (`importlib.metadata.version("httpx")`
+raises; `pyproject.toml` pins neither, the wheel pins `httpx2==2.14.0`). So an
+integration requiring `httpx>=0.27` is judged unsatisfied and uv installs the real
+`httpx` once — whereupon it is never imported, because the alias already put
+`httpx2` in `sys.modules`. Check `httpx2`/`httpcore2` when debugging a version
+conflict, not what the integration's manifest names.
+
 ## Evicting Upgraded Modules From `sys.modules`
 
 `importlib.invalidate_caches()` is **not** enough after an install. It drops the
@@ -77,6 +98,7 @@ venv, the presence check still forces a reinstall.
 
 `install_requirements(domain, force=True)` bypasses the check (repair path).
 `uninstall_requirements()` clears the record.
+
 ## Why the Version Lookup Is In-Process
 
 The app runs `uv run python main.py` with `UV_PROJECT_ENVIRONMENT=/data/.venv`,

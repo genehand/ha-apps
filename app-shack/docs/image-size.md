@@ -8,12 +8,13 @@ everything outside the keep-list (`KEEP_TOP_LEVEL`, `KEEP_IN_HELPERS`,
 are kept whole on purpose; `core.py` is kept for the names `shim.core` re-exports.
 
 `components/` is pruned wholesale except for leaf data files that are loaded by
-path rather than as packages. Today that is only `sensor/const.py`, the unit
-tables `UnitOfMeasurementSelector` validates against (`shim/selectors.py`). Its
-imports are absolute, so the parent package is not needed — but the file must
-survive, or the selector silently loses its limits in the deployed image while
-staying importable. `tests/test_upstream_modules.py::test_prune_keeps_the_sensor_unit_tables`
-pins it.
+path rather than as packages: `sensor/const.py` — the unit tables
+`UnitOfMeasurementSelector` validates against (`shim/selectors.py`) — and
+`event/const.py`, the button-event enums lifted the same way. Their imports are
+absolute, so the parent package is not needed — but the files must survive, or the
+selector silently loses its limits (and the enums fall back to the shim's copies)
+in the deployed image while staying importable.
+`tests/test_upstream_modules.py::test_prune_keeps_the_sensor_unit_tables` pins it.
 
 The runtime venv is `/data/.venv` (not `/app/.venv`), which is on the user's data
 partition — hence the prune in `rootfs/etc/s6-overlay/s6-rc.d/shack/run` as well.

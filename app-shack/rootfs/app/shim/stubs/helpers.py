@@ -59,41 +59,71 @@ _EventEntityRegistryUpdatedData = (
 
 
 def _undefined():
-    """Return Home Assistant's ``UNDEFINED`` sentinel.
+    """Return Home Assistant's ``Undefined`` sentinel.
 
     It has to be the *upstream* object: integrations compare
     ``device_info.name is UNDEFINED`` against the sentinel they imported from
-    ``homeassistant.helpers.typing``. Resolved lazily because this module is
-    imported while the import patch is being built, before the adopted upstream
-    helper is attached to ``sys.modules``.
+    ``homeassistant.helpers.typing``. That import still resolves (HA 2026.12
+    renamed the sentinel to ``Undefined`` and kept ``UNDEFINED`` as a deprecated
+    alias), and both names return this same object. Resolved lazily because this
+    module is imported while the import patch is being built, before the adopted
+    upstream helper is attached to ``sys.modules``.
     """
-    from homeassistant.helpers.typing import UNDEFINED  # noqa: PLC0415
+    from homeassistant.helpers.typing import Undefined  # noqa: PLC0415
 
-    return UNDEFINED
+    return Undefined
 
 
 def _is_undefined(value: Any) -> bool:
-    """Return whether ``value`` is Home Assistant's ``UNDEFINED`` sentinel."""
-    from homeassistant.helpers.typing import UNDEFINED  # noqa: PLC0415
+    """Return whether ``value`` is Home Assistant's ``Undefined`` sentinel."""
+    from homeassistant.helpers.typing import Undefined  # noqa: PLC0415
 
-    return value is UNDEFINED
+    return value is Undefined
+
+
+_deprecated_mapping_reports: set = set()
+
+
+def _report_deprecated_mapping_use(owner: type, what: str) -> None:
+    """Log the HA 2026.12 deprecation for dict-style device info access.
+
+    Upstream routes this through ``helpers.frame.report_usage``, which logs once
+    per call site for a custom integration; this does the same without needing
+    the frame helper. ``as_dict()``, attribute access and comparing two device
+    infos are not deprecated, and are not reported.
+    """
+    try:
+        caller = sys._getframe(2)
+        location = f"{caller.f_code.co_filename}:{caller.f_lineno}"
+    except ValueError:  # pragma: no cover - no caller frame (repr/eval contexts)
+        location = ""
+    key = (owner.__name__, what, location)
+    if key in _deprecated_mapping_reports:
+        return
+    _deprecated_mapping_reports.add(key)
+    _LOGGER.warning(
+        "Detected code that %s, which is deprecated as device infos are "
+        "dataclasses. This will stop working in Home Assistant 2027.12",
+        what,
+    )
 
 
 @dataclass
 class DeviceInfo:
     """Device info for entities (HA 2026.11: a dataclass, not a TypedDict).
 
-    Fields left unset are ``UNDEFINED``, not ``None`` - ``None`` is a value like
+    Fields left unset are ``Undefined``, not ``None`` - ``None`` is a value like
     any other (``via_device_id=None`` removes the link). ``as_dict()`` returns
     only the fields that were set; the JSON helpers serialize the whole
     dataclass, unset fields included, which is why it exists upstream.
 
     Attribute access is the primary surface. The pre-2026.11 dict protocol
     (``info["name"]``, ``.get``, ``.update``, ``**info``, ``"name" in info``)
-    still works: it is exactly the compatibility layer upstream keeps until it is
-    deprecated, and integrations written against a TypedDict need it. Keys that
-    are not modelled fields are stored in ``_extra`` instead of raising, the
-    documented deviation from upstream's ``TypeError``.
+    still works, but reports itself the way HA 2026.12 does: every use logs the
+    upstream "deprecated as device infos are dataclasses" warning, because it
+    stops working in 2027.12. Keys that are not modelled fields are stored in
+    ``_extra`` instead of raising, the documented deviation from upstream's
+    ``TypeError``.
     """
 
     configuration_url: Any = field(default_factory=_undefined)
@@ -134,24 +164,49 @@ class DeviceInfo:
             )
         return cls._field_names_cache
 
+    def _set_keys(self) -> list:
+        """Return the set field names plus ``_extra`` keys (no deprecation report)."""
+        return [
+            name
+            for name in self._field_names()
+            if not _is_undefined(getattr(self, name))
+        ] + list(self._extra)
+
+    def _value(self, key: str) -> Any:
+        """Return the raw value for ``key`` (``Undefined`` when a field is unset)."""
+        if key in self._field_names():
+            return getattr(self, key)
+        return self._extra[key]
+
     def __getitem__(self, key: str) -> Any:
         """Return the value for ``key``; a field that is unset raises KeyError."""
-        if key in self._field_names():
-            value = getattr(self, key)
-            if not _is_undefined(value):
-                return value
+        _report_deprecated_mapping_use(
+            type(self),
+            f"reads `{type(self).__name__}[{key!r}]`; read the attribute instead",
+        )
+        value = self._value(key)
+        if _is_undefined(value):
             raise KeyError(key)
-        return self._extra[key]
+        return value
 
     def __setitem__(self, key: str, value: Any) -> None:
         """Set ``key`` to ``value`` like the deprecated dict-based DeviceInfo."""
+        _report_deprecated_mapping_use(
+            type(self),
+            f"sets `{type(self).__name__}[{key!r}]`; set the attribute instead",
+        )
         if key in self._field_names():
             setattr(self, key, value)
         else:
             self._extra[key] = value
 
     def __delitem__(self, key: str) -> None:
-        """Unset ``key`` (a field back to UNDEFINED, an extra key removed)."""
+        """Unset ``key`` (a field back to ``Undefined``, an extra key removed)."""
+        _report_deprecated_mapping_use(
+            type(self),
+            f"unsets `{type(self).__name__}[{key!r}]`; set the attribute to "
+            "`Undefined` instead",
+        )
         if key in self._field_names():
             setattr(self, key, _undefined())
         else:
@@ -159,6 +214,11 @@ class DeviceInfo:
 
     def __contains__(self, key: object) -> bool:
         """Return whether ``key`` is a field that is set, or a stored extra key."""
+        _report_deprecated_mapping_use(
+            type(self),
+            f"checks if {key!r} is in a `{type(self).__name__}`; check if the "
+            "attribute is `Undefined` instead",
+        )
         if key in self._field_names():
             return not _is_undefined(getattr(self, key))
         return key in self._extra
@@ -169,38 +229,57 @@ class DeviceInfo:
 
     def get(self, key: str, default: Any = None) -> Any:
         """Return the value for ``key`` or ``default`` when unset/absent."""
-        if key in self:
-            return self[key]
-        return default
+        _report_deprecated_mapping_use(
+            type(self),
+            f"calls `{type(self).__name__}.get({key!r})`; read the attribute instead",
+        )
+        if key in self._field_names():
+            value = getattr(self, key)
+            return default if _is_undefined(value) else value
+        return self._extra.get(key, default)
 
     def keys(self) -> list:
         """Return the set field names and extra keys, in declaration order."""
-        return [name for name in self._field_names() if name in self] + list(
-            self._extra
+        _report_deprecated_mapping_use(
+            type(self),
+            f"calls `{type(self).__name__}.keys()` or unpacks it; use `as_dict()` "
+            "instead",
         )
+        return self._set_keys()
 
     def values(self) -> list:
         """Return the values for :meth:`keys`."""
-        return [self[key] for key in self.keys()]
+        _report_deprecated_mapping_use(
+            type(self),
+            f"calls `{type(self).__name__}.values()`; use `as_dict()` instead",
+        )
+        return list(self.as_dict().values())
 
     def items(self) -> list:
         """Return ``(key, value)`` pairs for :meth:`keys`."""
-        return [(key, self[key]) for key in self.keys()]
+        _report_deprecated_mapping_use(
+            type(self),
+            f"calls `{type(self).__name__}.items()`; use `as_dict()` instead",
+        )
+        return list(self.as_dict().items())
 
     def as_dict(self) -> dict:
         """Return only the fields that were set (HA 2026.11 serialization)."""
-        return {key: self[key] for key in self.keys()}
+        return {key: self._value(key) for key in self._set_keys()}
 
     def update(self, other=(), **kwargs: Any) -> None:
         """Update from a mapping/iterable of pairs plus keyword arguments."""
+        _report_deprecated_mapping_use(
+            type(self),
+            f"calls `{type(self).__name__}.update()`; set the attributes instead",
+        )
         if isinstance(other, Mapping):
-            for key in other:
-                self[key] = other[key]
-        else:
-            for key, value in other:
-                self[key] = value
-        for key, value in kwargs.items():
-            self[key] = value
+            other = other.items()
+        for key, value in [(k, v) for k, v in other] + list(kwargs.items()):
+            if key in self._field_names():
+                setattr(self, key, value)
+            else:
+                self._extra[key] = value
 
 
 @dataclass
@@ -244,6 +323,8 @@ class ChildDeviceInfo:
     items = DeviceInfo.items
     as_dict = DeviceInfo.as_dict
     update = DeviceInfo.update
+    _set_keys = DeviceInfo._set_keys
+    _value = DeviceInfo._value
 
 
 class DeviceInfoError(Exception):

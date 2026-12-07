@@ -206,6 +206,13 @@ def _upstream_helper_closure(shadowed: set[str]) -> set[str]:
         "import homeassistant.helpers\n"
         f"for name in {sorted(shadowed)!r}:\n"
         "    sys.modules[name] = types.ModuleType(name)\n"
+        # homeassistant.loader is a shim stub, not a wheel module (it needs the
+        # real model layer), and HA 2026.12 made helpers.frame import it at
+        # module scope. Answer every name so the subprocess measures the
+        # helpers closure without it.
+        "loader_stub = types.ModuleType('homeassistant.loader')\n"
+        "loader_stub.__getattr__ = lambda _name: type('_Stub', (), {})\n"
+        "sys.modules['homeassistant.loader'] = loader_stub\n"
         "helpers = {}\n"
         f"for name in {names!r}:\n"
         "    importlib.import_module('homeassistant.helpers.' + name)\n"
@@ -293,3 +300,69 @@ def test_prune_keeps_the_sensor_unit_tables():
     assert "const.py" in keep.get("sensor", frozenset())
     file = HA_PACKAGE_DIR / "components" / "sensor" / "const.py"
     assert file.is_file(), "the pin moved the sensor unit tables; update the prune keep"
+
+
+def test_prune_keeps_the_event_constants():
+    """shim.platforms.event loads components/event/const.py by path (HA 2026.12).
+
+    The event type enums and the ``ATTR_*`` names are upstream's, so the file has
+    to survive the prune; without it the whole ``homeassistant.components.event``
+    module fails to import in the deployed image.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("prune_homeassistant", PRUNE_SCRIPT)
+    prune_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(prune_module)
+
+    assert "const.py" in prune_module.KEEP_IN_COMPONENTS.get("event", frozenset())
+    file = HA_PACKAGE_DIR / "components" / "event" / "const.py"
+    assert file.is_file(), "the pin moved the event constants; update the prune keep"
+
+
+def test_frame_helper_is_adopted_with_a_loader_stub():
+    """HA 2026.12 made issue_registry import helpers.frame at module scope.
+
+    frame imports ``homeassistant.loader``, which the shim cannot adopt (it reads
+    the real model layer and resolves manifests from ``hass.data``), so the name
+    must come from the shim's stub. Without both halves, importing
+    ``helpers.issue_registry`` — and every deprecation report — fails.
+    """
+    import homeassistant.loader as loader
+    from homeassistant.helpers import frame, issue_registry  # noqa: F401
+
+    # frame is upstream's file, not a stub.
+    _assert_from_installed_package(frame)
+    # The loader is the shim's: no module file, and it answers the one thing
+    # frame asks of it.
+    assert getattr(loader, "__file__", None) is None
+    assert loader.async_get_issue_integration(None, "dreo") is None
+    assert (
+        loader.async_suggest_report_issue(None, integration_domain="dreo")
+        == "report it to the author of the 'dreo' custom integration"
+    )
+
+
+async def test_frame_helper_reports_usage_without_raising(tmp_path):
+    """report_usage must not blow up: the patcher gives frame the hass instance.
+
+    Upstream does this in ``bootstrap.async_setup_hass``. Skipping it means every
+    adopted helper that reports deprecated usage raises
+    ``RuntimeError("Frame helper not set up")`` into the integration. Async
+    because the shim's ``HomeAssistant`` binds the running loop.
+    """
+    from homeassistant.helpers import frame
+    from shim.hass import HomeAssistant
+
+    hass = HomeAssistant(tmp_path)
+    setup_import_patching(hass)
+    try:
+        # No integration frame in a test, so this takes the "core" path and only
+        # logs; what matters is that it returns instead of raising.
+        frame.report_usage(
+            "does something deprecated",
+            core_behavior=frame.ReportBehavior.LOG,
+            core_integration_behavior=frame.ReportBehavior.LOG,
+        )
+    finally:
+        frame._hass.hass = None

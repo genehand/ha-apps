@@ -43,6 +43,7 @@ class WebUI:
         from .routes.github_auth import register_routes as reg_github_auth
         from .routes.auth import register_routes as reg_auth
         from .routes.api import register_routes as reg_api
+        from .routes.brands import register_routes as reg_brands
         from .routes.fragments import register_routes as reg_fragments
 
         reg_integrations(self._app, self._shim_manager, self._template_dir)
@@ -51,6 +52,7 @@ class WebUI:
         reg_github_auth(self._app, self._shim_manager, self._template_dir)
         reg_auth(self._app, self._shim_manager, self._template_dir)
         reg_api(self._app, self._shim_manager, self._template_dir)
+        reg_brands(self._app, self._shim_manager, self._template_dir)
         reg_fragments(self._app, self._shim_manager, self._template_dir)
 
     def get_app(self) -> FastAPI:

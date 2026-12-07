@@ -151,6 +151,84 @@ class TestDeviceInfoDictProtocol:
         assert get_device_info_attr(info, 'via_device') == ('tuya', 'local_gw')
 
 
+class TestDeviceInfoDeprecatedMappingWarnings:
+    """HA 2026.12 deprecates the dict protocol the layer above provides.
+
+    Upstream keeps it only until 2027.12 and reports each use with "which is
+    deprecated as device infos are dataclasses". The shim logs the same warning
+    (once per call site) so an integration author hears about it here rather than
+    after the removal.
+    """
+
+    def _warnings(self, caplog, use):
+        """Run ``use(info)`` and return the deprecation warnings logged."""
+        import logging
+
+        from shim.stubs import helpers as helpers_stub
+
+        # The de-duplication is per call site and process-wide; clear it so a
+        # repeated run of this file still logs.
+        helpers_stub._deprecated_mapping_reports.clear()
+        info = DeviceInfo(name='Kitchen', model='K1')
+        with caplog.at_level(logging.WARNING):
+            use(info)
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if 'deprecated as device infos are dataclasses' in record.getMessage()
+        ]
+
+    def test_item_read_and_write_are_reported(self, caplog):
+        """Item access names the use and the replacement."""
+        def use(info):
+            info['name']
+            info['sw_version'] = '1.0'
+
+        warnings = self._warnings(caplog, use)
+        assert any("reads `DeviceInfo['name']`" in w for w in warnings)
+        assert any("sets `DeviceInfo['sw_version']`" in w for w in warnings)
+        assert all('2027.12' in w for w in warnings)
+
+    def test_contains_get_keys_items_update_are_reported(self, caplog):
+        """The rest of the mapping surface is reported too."""
+        def use(info):
+            'name' in info
+            info.get('model')
+            info.keys()
+            info.items()
+            info.update({'model': 'K2'})
+
+        warnings = self._warnings(caplog, use)
+        for expected in (
+            'checks if',
+            'calls `DeviceInfo.get(',
+            'calls `DeviceInfo.keys()',
+            'calls `DeviceInfo.items()',
+            'calls `DeviceInfo.update()',
+        ):
+            assert any(expected in w for w in warnings), expected
+
+    def test_as_dict_and_attributes_are_not_reported(self, caplog):
+        """``as_dict()`` and attribute access are the supported surface."""
+        def use(info):
+            info.as_dict()
+            info.name
+            info.model
+
+        assert self._warnings(caplog, use) == []
+
+    def test_child_device_info_reports_its_own_name(self, caplog):
+        """The warning names the class the integration is using."""
+        from shim.stubs.helpers import ChildDeviceInfo
+
+        child = ChildDeviceInfo(identifiers={('x', 'y')}, parent_device_id='p')
+        import logging
+
+        with caplog.at_level(logging.WARNING):
+            child['name'] = 'Outlet 1'
+        assert any('ChildDeviceInfo' in r.getMessage() for r in caplog.records)
+
+
 class TestDeviceInfoLocaltuyaPattern:
     """Regression tests reproducing the localtuya device_info pattern.
 

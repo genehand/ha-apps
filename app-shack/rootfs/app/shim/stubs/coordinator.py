@@ -215,10 +215,14 @@ class DataUpdateCoordinator(Generic[T]):
             )
         except UpdateFailed as err:
             # Match Home Assistant: only log an error when the coordinator is
-            # transitioning from a successful state.
+            # transitioning from a successful state, and log an unreachable
+            # device at info level (HA 2026.12) instead of as an error.
             self.last_exception = err
             if self._last_update_success:
-                self.logger.error(f"Error fetching {self.name} data: {err}")
+                if isinstance(err, UpdateFailedUnreachable):
+                    self.logger.info(f"{self.name} is unavailable: {err}")
+                else:
+                    self.logger.error(f"Error fetching {self.name} data: {err}")
             self._last_update_success = False
         except (UnboundLocalError, NameError) as e:
             # Handle buggy integrations that use 'raise X from error' where
@@ -291,10 +295,12 @@ class UpdateFailed(Exception):
     Handles malformed messages that integrations might pass,
     such as printf-style format strings without proper formatting.
 
-    ``message`` is optional to match Home Assistant.
+    ``message`` is optional to match Home Assistant, and ``retry_after`` (HA
+    2025.11) is carried on the exception like upstream's, so integrations that set
+    it and read it back see the same value.
     """
 
-    def __init__(self, message="", *args, **kwargs):
+    def __init__(self, message="", *args, retry_after=None, **kwargs):
         # Handle the case where message is a printf-style format string
         # but args weren't properly passed (common integration bug)
         if isinstance(message, str) and "%" in message and not args:
@@ -310,6 +316,16 @@ class UpdateFailed(Exception):
                 # If formatting fails, use the raw message
                 pass
         super().__init__(message)
+        self.retry_after = retry_after
+
+
+class UpdateFailedUnreachable(UpdateFailed):
+    """Raised when an update failed because the device or service is unreachable.
+
+    HA 2026.12: a subclass of ``UpdateFailed`` that the coordinator logs at
+    *info* level instead of *error* on the first failure. Use it for a device
+    that was switched off, not for a service that answered with an error.
+    """
 
 
 _T = TypeVar("_T")
@@ -382,6 +398,10 @@ def create_coordinator_stubs(hass, homeassistant, entity_module):
 
     update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
     update_coordinator.UpdateFailed = UpdateFailed
+    # HA 2026.12: a failed update because the device is unreachable, logged at
+    # info level. A subclass, so an integration catching UpdateFailed still
+    # catches it.
+    update_coordinator.UpdateFailedUnreachable = UpdateFailedUnreachable
     update_coordinator.CoordinatorEntity = _CoordinatorEntityImpl
 
     homeassistant.helpers.update_coordinator = update_coordinator

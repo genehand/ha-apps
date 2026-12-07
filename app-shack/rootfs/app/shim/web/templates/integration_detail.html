@@ -1,13 +1,17 @@
 {% extends "base.html" %}
+{% from "_brand.html" import brand_mark %}
 
 {% block title %}{{ integration.name }} - HA Shack{% endblock %}
 
 {% block header %}
 <header class="container-fluid" style="background: var(--pico-primary); padding: 1rem 0; margin-bottom: 2rem;">
     <div class="container" style="display: flex; justify-content: space-between; align-items: center;">
-        <div>
-            <a href=".." style="color: white; text-decoration: none; opacity: 0.8;">← Back to Dashboard</a>
-            <h1 style="margin: 0.5rem 0 0 0; color: white;">{{ integration.name }}</h1>
+        <div style="display: flex; align-items: center; gap: 1rem; min-width: 0;">
+            {{ brand_mark(integration.domain, 'logo.png', 'dark_logo.png', integration.name, '../brands/', 64, 'brand-mark-elevated') }}
+            <div style="min-width: 0;">
+                <a href=".." style="color: white; text-decoration: none; opacity: 0.8;">← Back to Dashboard</a>
+                <h1 style="margin: 0.5rem 0 0 0; color: white;">{{ integration.name }}</h1>
+            </div>
         </div>
         <button type="button" class="theme-toggle" onclick="toggleTheme()" title="Toggle theme">
             <span id="theme-icon">🌙</span>

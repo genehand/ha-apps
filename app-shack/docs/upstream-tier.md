@@ -24,6 +24,8 @@ below first.
 | `helpers.issue_registry`, `.floor_registry`, `.label_registry`, `.category_registry`, `.area_registry` | same, plus `helpers.{storage,registry,singleton}` |
 | `helpers.network` | real internal/external URL resolution; `helpers.http`/`hassio` come along |
 | `helpers.debounce`, `.ratelimit`, `.location`, `.sun`, `.trace`, `.field_visibility` | pure leaves; never needed the model layer |
+| `helpers.frame` | *not* pure: it imports `homeassistant.loader`. Adopted since 2026.12 anyway, because `helpers.issue_registry` imports it at module scope; the loader it needs is a stub |
+| `components.marketplace.utils.*` | leaf utilities loaded by path from `shim/marketplace.py`; the package `__init__` does not qualify (see "Known blockers") |
 
 `homeassistant.util` is handed to integrations as the **real package object**, so a
 `util` submodule nobody listed still resolves from the wheel. `components` stays
@@ -41,8 +43,9 @@ patcher imports them **last**, after `sys.modules["homeassistant.core"] = shim.c
 `shim/core.py` re-exports the names they need (`CoreState`, `HassJob`,
 `HassJobType`, `ReleaseChannel`, `get_release_channel`,
 `get_hassjob_callable_job_type`, `split_entity_id`, `valid_entity_id`, `DOMAIN`,
-`async_get_hass(_or_none)`, `EventState*Data`) from the wheel; `shim/hass.py`
-imports `CoreState`/`HassJob` from it too. Get the order wrong and you get two
+`async_get_hass(_or_none)`, `EventState*Data`, `async_noop`,
+`verify_event_loop_thread`) from the wheel; `shim/hass.py` imports
+`CoreState`/`HassJob` from it too. Get the order wrong and you get two
 `HassJobType` enums, and `hass.async_run_hass_job` (which compares `job_type` by
 identity) silently stops running jobs. `tests/test_upstream_modules.py` asserts
 the identity.
@@ -67,27 +70,46 @@ the identity.
    fresh subprocess and fails if the keep-list misses one.
 4. Delete the stub it replaces — from `create_helpers_stubs()` *and*
    `sys.modules`. Leaving it is not a no-op: `sys.modules` wins, so the upstream
-   import silently returns the stub (this happened with `issue_registry`).
+   import silently returns the stub.
 5. Run the suite, then the pruned-image check in [`image-size.md`](image-size.md).
+
+`shim/marketplace.py` is the exception: for a `components.*` leaf that has no
+relative imports, load the wheel file by path (`spec_from_file_location`) instead
+of adding it to a slot. `utils/version.py` (`is_newer_version`,
+`is_same_or_newer_version`) is adopted that way and used by the integration manager.
 
 ## Known blockers
 
 So nobody re-derives them: `helpers.config_validation` (+84 modules)
 and `helpers.selector` (+86) pull `entity_registry` and `loader`; `helpers.event`
 pulls `helpers.template` plus the real device/entity registries and `loader`;
-`helpers.translation`, `.frame` and `.script_variables` need `homeassistant.loader`
-(the shim has no such module); `helpers.update_coordinator` and
-`helpers.restore_state` pull the full model layer; every `components.<domain>`
-pulls the full model layer. Those need a booted `hass` (or a real registry), not a
-bigger keep-list.
+`helpers.translation` and `.script_variables` need more of `homeassistant.loader`
+than the stub below provides;
+`helpers.update_coordinator` and `helpers.restore_state` pull the full model
+layer; every `components.<domain>` pulls the full model layer. Those need a
+booted `hass` (or a real registry), not a bigger keep-list.
+
+`components.marketplace` is the same story: its `__init__.py` pulls
+`homeassistant.auth`, `components.frontend`, `components.http`, `config_entries`
+and `loader`. Only relative-import-free `utils/*` files qualify.
+
+`homeassistant.loader` itself is a **stub**, not a wheel module: upstream's
+imports `homeassistant.core`'s model layer and resolves `Integration` objects
+from `hass.data`, which does not exist here. The stub carries only what
+`helpers.frame` touches — `Integration`, `async_get_issue_integration`,
+`async_get_issue_tracker`, `async_suggest_report_issue` — and answers like
+upstream does for a custom integration without an issue tracker
+("report it to the author of the '<domain>' custom integration"). `frame`'s
+`async_setup(hass)` is called by the patcher (upstream does it in
+`bootstrap.async_setup_hass`); without it every `report_usage` raises
+`RuntimeError("Frame helper not set up")` into the integration.
 
 Note what `helpers.area_registry` shows: a module that imports `device_registry`
 *can* still be adopted, because inside the shim that import binds the shim's stub.
 Adoption only needs the stub to carry the module-level API the upstream helper
-actually calls — here `dr.async_get()` plus `async_clear_area_id()`, which the stub
-did not have (and no `area_id` field to clear). Expect the same shape for
-`helpers.event`: it needs `frame`, `template` and real registries, so it needs the
-model layer, not a bigger keep-list.
+actually calls — here `dr.async_get()` plus `async_clear_area_id()`. Expect the
+same shape for `helpers.event`: it needs `frame`, `template` and real registries,
+so it needs the model layer, not a bigger keep-list.
 
 ## Adoption runs both ways
 
@@ -98,49 +120,47 @@ signatures. Upstream's `device_registry.async_get_or_create` maps a
 while creating the row; the shim's registry carried the hint as an inert string
 until it was made to do the same (see [`device-registry.md`](device-registry.md)).
 
-## 2026.11 notes (pinned)
+## What the pin exposes to integrations
 
-The pin is `2026.11.0`; the beta checklist below is what the bump actually cost.
-Verified against the release (`git diff 2026.10.4 2026.11.0`), not the beta.
+The shim re-implements HA's integration-facing API, so anything the pin *added*
+has to exist here with upstream's semantics or an integration written against
+2026.12 breaks. This is the surface that only exists in the pinned wheel — check
+it before assuming an attribute or keyword is a shim invention:
 
-- **HACS is absorbed into core as the Marketplace** (`components/marketplace/`).
-  "The HACS installer stops at Home Assistant 2026.11." app-shack runs *outside*
-  HA and already owns the install/update/device-flow UI, so the policy is: **keep
-  the installer and do not port the Marketplace UI**. Adopt Marketplace *leaf*
-  utilities where the shim duplicates them, by loading the wheel file from
-  `shim/marketplace.py` (upstream stays the source of truth; nothing is copied).
-  `utils/version.py` (`is_newer_version`, `is_same_or_newer_version`) is adopted
-  and used by the integration manager. The package itself is still not
-  importable: `components/marketplace/__init__.py` pulls `homeassistant.auth`,
-  `components.frontend`, `components.http`, `config_entries` and `loader`, so
-  only relative-import-free `utils/*` files qualify.
-- **`httpx==0.28.1` → `httpx2==2.14.0`** in core's deps. `homeassistant/__init__.py`
-  now calls `httpx2.alias_httpx()`, so `import httpx` inside an integration
-  resolves to httpx2. The dev group no longer pins the old `httpx` (it was only
-  there for `starlette.testclient`, which resolves through the alias once the
-  shim's `tests/__init__.py` has imported `homeassistant`).
-- **New core re-exports the adopted helpers need.** `helpers/start.py` imports
-  `async_noop`, and the area/floor/label/category/issue registries decorate with
-  the new `verify_event_loop_thread`; both are re-exported from `shim/core.py`.
-  `helpers/area_registry.py` also subscribes to `entity_registry_updated`, so the
-  entity-registry stub now exposes `EVENT_ENTITY_REGISTRY_UPDATED` and
-  `EventEntityRegistryUpdatedData`.
-- **Integration-facing API changes** mirrored by the shim for this release (each
-  is covered by tests): `DeviceInfo`/`ChildDeviceInfo` as dataclasses with
-  `UNDEFINED` unset fields and `as_dict()`; child devices
-  (`async_get_or_create_child(_from_info)`, `async_get_or_create_from_info`,
-  `DeviceInfoError`, delete/disable cascade, effective-area inheritance, the MQTT
-  `child_device` block); `UnitOfMeasurementSelector`; update entities' `has_update`;
-  climate/water-heater `native_*` temperature properties and `temperature_unit`;
-  `ScannerEntity` device handling and disabled-by-default; and
-  `RestoreStateData.async_get_stored_state` replacing `last_states`.
-- Upstream-tier files all moved between 2026.10.4 and 2026.11.0 (`util/dt.py`,
-  `util/unit_system.py`, `util/color.py`, `const.py`, `exceptions.py`,
-  `helpers/{storage,issue_registry,deprecation,network,area_registry,sun}.py`).
-  The suite (`tests/test_upstream_modules.py` measures the transitive closure in a
-  fresh process) is what catches a keep-list miss.
-- `exceptions.ConfigEntryNotReady` gained `retry_after`; `helpers/typing.py`'s
-  `VolSchemaType` accepts `probatio.Union`. Both come from the wheel.
+| surface | since | notes |
+|---|---|---|
+| `helpers.update_coordinator.UpdateFailedUnreachable` | 2026.12 | `UpdateFailed` subclass, logged at *info* on the first failure |
+| `UpdateFailed.retry_after` | 2026.12 | float, seconds |
+| `exceptions.ConfigEntryNotReady.retry_after` | 2026.11 | same idea for setup failures |
+| `components.event` `ButtonEventType` | 2026.12 | `SINGLE_PRESS`, `MULTI_PRESS`, `PRESS_END` narrowed to a release; `MULTI_PRESS_ONGOING`/`MULTI_PRESS_END` deprecated; `ATTR_PRESS_COUNT` replaces `ATTR_MULTI_PRESS_COUNT` (deprecated for 2027.5) |
+| update entities' `has_update` | 2026.11 | overridable property; upstream derives state from it (`STATE_ON`/`STATE_OFF`) instead of comparing `latest_version != installed_version` |
+| `RestoreStateData.async_get_stored_state(s)` | 2026.11 | replaces `last_states`; see [`state-restore.md`](state-restore.md) |
+| climate/water-heater `native_*` temperature + `temperature_unit` | 2026.11 | `shim/platforms/{climate,water_heater}.py` |
+| `DeviceInfo`/`ChildDeviceInfo` as dataclasses, child devices | 2026.11 | see [`device-registry.md`](device-registry.md) |
+| `helpers.selector.UnitOfMeasurementSelector` | 2026.11 | `shim/selectors.py`; it validates against `components/sensor/const.py`, which is kept by path — see [`image-size.md`](image-size.md) |
+| `helpers.typing`'s `VolSchemaType` accepts `probatio.Union` | 2026.11 | comes from the wheel with the module; see [`probatio.md`](probatio.md) |
+
+`components/event/const.py` and `components/sensor/const.py` are lifted from the
+wheel **by path**, so their enums and values are upstream's; `KEEP_IN_COMPONENTS`
+carries `event` and `sensor` for that reason.
+
+## Deprecated in the pin
+
+Each of these still works, is reported the way upstream reports it, and is due for
+removal — so new shim code should not use them and old code should not be
+"fixed" by keeping them alive past the date:
+
+| deprecated | removal | shim behaviour |
+|---|---|---|
+| `DeviceInfo` / `ChildDeviceInfo` mapping surface; `const.ATTR_*` device-info names | 2027.12 | logs upstream's warning once per call site; stays lenient (`update()` does not raise on unknown keys, `__iter__` is not `None`) because leniency is what keeps the integrations it runs working — see [`device-registry.md`](device-registry.md) |
+| `helpers.typing.UNDEFINED` / `UndefinedType` as aliases of `Undefined` | 2027.12 | same object, so `is` comparisons hold; shim code imports `Undefined` |
+| `event` multi-press attributes (`ATTR_MULTI_PRESS_COUNT`) and `MULTI_PRESS_ONGOING`/`MULTI_PRESS_END` | 2027.5 | from the wheel |
+
+`StateVacuumEntity.async_delete_segments_issue()` is *not* implemented: it is on
+`dev` only, 2026.12.1 still has just `async_create_segments_issue()`. Check the
+wheel, not a release post, before mirroring an announced API. Cover tilt
+(`open_tilt_position` and friends) is likewise not mirrored — `components.cover`
+is a bare stub, covers are not a bridged platform.
 
 ## Bumping the pin
 
@@ -149,6 +169,27 @@ exact. To bump: edit the version in `pyproject.toml`, `uv lock`, `uv sync`, run 
 suite, and check `tests/test_platforms.py` / `tests/test_upstream_modules.py` for
 behaviour deltas. Expect them: the old stubs were approximations, and moving to the
 real module is how those approximations get corrected.
+
+What a bump actually costs, every time (verify against the installed wheel, not the
+release notes):
+
+- **New module-scope imports in adopted modules.** 2026.12 was `issue_registry` →
+  `frame` → `loader`. An added import either joins `KEEP_IN_HELPERS` or turns into
+  a stub; `tests/test_upstream_modules.py` catches a keep-list miss, nothing catches
+  a stub that is now too thin until an integration trips on it.
+- **Deprecation shims** (renamed sentinels, deprecated attributes): they load extra
+  modules through the deprecation reporter, which can pull `frame`/`loader` into
+  places that were previously pure.
+- **Integration-facing API additions** (new properties, exceptions, selectors) —
+  add a row to "What the pin exposes" and mirror it in the shim.
+- **Component const files** lifted by path — re-check the enums by hand; nothing
+  regenerates them.
+
+Then move anything newly deprecated into "Deprecated in the pin" with upstream's
+removal date. Per-release cost logs do not belong in this file: the wheel diff
+(`git diff <old> <new>` in the HA checkout) and the commit message are the record,
+and a note that only describes how a past bump went is stale the moment it is
+written.
 
 Do not float the pin or `uv lock --upgrade` it casually: a bump also drags in HA's
 own transitive dependency tree (~80 packages, including a bluetooth and a cloud

@@ -917,6 +917,67 @@ class TestUpdateFailed:
         except UpdateFailed as e:
             assert e.__cause__ is original_error
 
+    def test_update_failed_keeps_retry_after(self):
+        """HA 2025.11: ``retry_after`` is carried on the exception."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
+        assert UpdateFailed("boom").retry_after is None
+        assert UpdateFailed("boom", retry_after=90).retry_after == 90
+
+
+class TestUpdateFailedUnreachable:
+    """HA 2026.12: an unreachable device is logged at info, not error."""
+
+    def test_is_an_update_failure(self):
+        """Integrations catching ``UpdateFailed`` must still catch it."""
+        from homeassistant.helpers.update_coordinator import (
+            UpdateFailed,
+            UpdateFailedUnreachable,
+        )
+
+        exc = UpdateFailedUnreachable(
+            translation_domain="example", translation_key="update_unreachable"
+        )
+        assert isinstance(exc, UpdateFailed)
+
+    @pytest.mark.asyncio
+    async def test_logged_at_info_on_first_failure(self, tmp_path, caplog):
+        """The first failure logs "<name> is unavailable" at info level.
+
+        ``UpdateFailed`` logs ``Error fetching <name> data`` at error level, which
+        was the wrong severity for a device that is simply switched off - the
+        quality scale's log-when-unavailable rule asks for info.
+        """
+        import logging
+
+        from homeassistant.helpers.update_coordinator import (
+            DataUpdateCoordinator,
+            UpdateFailedUnreachable,
+        )
+        from shim.core import HomeAssistant
+
+        hass = HomeAssistant(config_dir=tmp_path)
+
+        class UnreachableCoordinator(DataUpdateCoordinator):
+            """Coordinator whose device is off."""
+
+            async def _async_update_data(self):
+                raise UpdateFailedUnreachable("device is off")
+
+        coordinator = UnreachableCoordinator(
+            hass, logging.getLogger("test.coordinator"), name="Off Lamp"
+        )
+        with caplog.at_level(logging.INFO):
+            await coordinator.async_refresh()
+
+        assert coordinator.last_update_success is False
+        assert any(
+            record.levelno == logging.INFO
+            and "Off Lamp is unavailable: device is off" in record.message
+            for record in caplog.records
+        )
+        assert not [r for r in caplog.records if r.levelno >= 40]
+
 
 class TestDataUpdateCoordinator:
     """Test cases for DataUpdateCoordinator."""

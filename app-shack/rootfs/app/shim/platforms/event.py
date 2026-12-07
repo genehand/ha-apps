@@ -3,9 +3,10 @@
 Bridges EventEntity to MQTT event discovery.
 """
 
+import importlib.util
 import json
 from datetime import datetime
-from enum import StrEnum
+from pathlib import Path
 from typing import Any, Optional
 
 from ..entity import (
@@ -17,24 +18,49 @@ from ..entity import (
 )
 from ..frozen_dataclass_compat import FrozenOrThawed
 
+
+def _event_const():
+    """Return the wheel's ``components/event/const.py``.
+
+    ``homeassistant.components.event`` is synthetic here, but its ``const``
+    module imports nothing but ``homeassistant.helpers.deprecation`` and the
+    stdlib, so the file is loaded straight from the wheel: the event type enums,
+    their values and the ``ATTR_*`` names stay upstream's rather than a copy that
+    drifts (HA 2026.12 revised ``ButtonEventType`` and added
+    ``ATTR_PRESS_COUNT``). ``scripts/prune_homeassistant.py`` keeps the file.
+    """
+    import homeassistant.const as ha_const
+
+    path = Path(ha_const.__file__).parent / "components" / "event" / "const.py"
+    spec = importlib.util.spec_from_file_location("_shack_event_const", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_EVENT_CONST = _event_const()
+
 DOMAIN = "event"
 
-ATTR_EVENT_TYPE = "event_type"
-ATTR_EVENT_TYPES = "event_types"
+ATTR_EVENT_TYPE = _EVENT_CONST.ATTR_EVENT_TYPE
+ATTR_EVENT_TYPES = _EVENT_CONST.ATTR_EVENT_TYPES
+ATTR_PRESS_COUNT = _EVENT_CONST.ATTR_PRESS_COUNT
+
+EventEntityCapabilityAttribute = _EVENT_CONST.EventEntityCapabilityAttribute
+EventEntityStateAttribute = _EVENT_CONST.EventEntityStateAttribute
+EventDeviceClass = _EVENT_CONST.EventDeviceClass
+DoorbellEventType = _EVENT_CONST.DoorbellEventType
+ButtonEventType = _EVENT_CONST.ButtonEventType
 
 
-class EventDeviceClass(StrEnum):
-    """Device class for events."""
+def __getattr__(name: str):
+    """Answer the deprecated names upstream still exports.
 
-    DOORBELL = "doorbell"
-    BUTTON = "button"
-    MOTION = "motion"
-
-
-class DoorbellEventType(StrEnum):
-    """Standard event types for doorbell device class."""
-
-    RING = "ring"
+    ``ATTR_MULTI_PRESS_COUNT`` (deprecated in 2026.12, removed 2027.5) lives in
+    the wheel module behind its own ``__getattr__``, which logs the warning and
+    returns ``ATTR_PRESS_COUNT``. Delegate so the deprecation is upstream's.
+    """
+    return getattr(_EVENT_CONST, name)
 
 
 class EventEntityDescription(

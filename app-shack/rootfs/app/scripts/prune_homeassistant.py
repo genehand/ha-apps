@@ -88,6 +88,10 @@ KEEP_IN_HELPERS = frozenset(
         "sun.py",
         "trace.py",
         "field_visibility.py",
+        # issue_registry imports it at module scope since HA 2026.12 (and
+        # deprecation.py walks the stack through it on a report); its
+        # homeassistant.loader import is a shim stub.
+        "frame.py",
     }
 )
 
@@ -96,10 +100,14 @@ KEEP_IN_HELPERS = frozenset(
 # path (not as packages), so only the file has to survive:
 #   sensor/const.py -> the unit tables ``UnitOfMeasurementSelector`` validates
 #                      against (shim/selectors.py, HA 2026.11)
-# Its imports are absolute (``homeassistant.const``, ``probatio``), so the parent
-# package ``__init__.py`` is not needed.
+#   event/const.py  -> the event type enums and ATTR_* names
+#                      (shim/platforms/event.py, HA 2026.12)
+# Their imports are absolute (``homeassistant.const``, ``homeassistant.helpers
+# .deprecation``, ``probatio``), so the parent package ``__init__.py`` is not
+# needed.
 KEEP_IN_COMPONENTS = {
     "sensor": frozenset({"const.py"}),
+    "event": frozenset({"const.py"}),
 }
 
 

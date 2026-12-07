@@ -234,6 +234,56 @@
         .htmx-indicator-text.htmx-request {
             display: none;
         }
+        /* Brand marks (templates/_brand.html) — assets an integration ships in
+           its brand/ dir, served by /brands/{domain}/{image}. */
+        .brand-mark {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            width: var(--brand-size, 40px);
+            height: var(--brand-size, 40px);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .brand-mark .brand-img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+        .brand-mark .brand-img-dark {
+            display: none;
+        }
+        [data-theme="dark"] .brand-mark .brand-img-light {
+            display: none;
+        }
+        [data-theme="dark"] .brand-mark .brand-img-dark {
+            display: block;
+        }
+        .brand-mark .brand-initials {
+            display: none;
+            font-size: var(--brand-font-size, 1rem);
+            font-weight: 700;
+            color: var(--pico-muted-color);
+            text-transform: uppercase;
+        }
+        /* Neither the brand dir nor the CDN had an image: show the letter. */
+        .brand-mark.brand-missing {
+            background: var(--pico-muted-border-color);
+        }
+        /* On the coloured page header logos need their own light/dark tile. */
+        .brand-mark-elevated {
+            background: var(--pico-card-background-color);
+            padding: 6px;
+            box-sizing: border-box;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        }
+        .brand-mark.brand-missing .brand-initials {
+            display: block;
+        }
+        .brand-mark.brand-missing .brand-img {
+            display: none !important;
+        }
         {% block extra_css %}{% endblock %}
     </style>
 </head>
