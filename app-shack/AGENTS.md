@@ -11,6 +11,7 @@ the area you are changing.
 | Doc | Read it when you are… |
 |-----|----------------------|
 | [`upstream-tier.md`](docs/upstream-tier.md) | importing/stubbing `homeassistant.*`, bumping the pin, wondering why a module is not lifted from the wheel |
+| [`orjson.md`](docs/orjson.md) | touching JSON, orjson/meteorjson, or bumping the `homeassistant` pin below 2026.12.2 |
 | [`image-size.md`](docs/image-size.md) | changing `KEEP_TOP_LEVEL`/`KEEP_IN_HELPERS`, pruning, or booting the app end-to-end |
 | [`stub-modules.md`](docs/stub-modules.md) | adding or editing a stub in `shim/stubs/` |
 | [`probatio.md`](docs/probatio.md) | touching config validation or `vol.Required`/`vol.UNDEFINED` checks — and before adding `voluptuous` to `pyproject.toml`, which is forbidden |

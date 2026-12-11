@@ -10,7 +10,7 @@ dependencies = [
     # reimplemented under shim/. Pin exactly: that surface is internal API and
     # moves every release, so the version *is* the contract. Bump deliberately
     # (edit the pin, uv lock, run the suite), never float it.
-    "homeassistant==2026.12.1",
+    "homeassistant==2026.12.2",
     # Transitive dep of homeassistant (home-assistant-bluetooth==2.0.0 requires
     # habluetooth>=4.0, uncapped), pinned down to a release that ships wheels.
     # habluetooth 7.2.2 was published sdist-only, so the image build had to
