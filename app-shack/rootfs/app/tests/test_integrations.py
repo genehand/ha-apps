@@ -7,6 +7,7 @@ They require the integration files to be present in the data directory.
 import pytest
 import asyncio
 import inspect
+import json
 import sys
 from pathlib import Path
 import tempfile
@@ -1625,6 +1626,155 @@ MEROSS_MSS620_PAYLOAD = {
     },
     "ability": {"Appliance.Control.ToggleX": {}},
 }
+
+
+class TestContentInRootDownload:
+    """Repos with hacs.json content_in_root: true ship the integration at root.
+
+    e.g. leviton_decora_smart_wifi 2.5.0 has manifest.json at the repo root and
+    no custom_components/ folder.
+    """
+
+    @pytest.fixture
+    def integration_manager(self, temp_data_dir):
+        mock_storage = MagicMock()
+        mock_storage.load_integrations.return_value = {}
+        return IntegrationManager(mock_storage, temp_data_dir / "shim")
+
+    @staticmethod
+    def _build_zip(path: Path, files: dict) -> bytes:
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        return buf.getvalue()
+
+    @staticmethod
+    def _fake_session(zip_bytes: bytes):
+        class FakeResponse:
+            status = 200
+
+            async def read(self):
+                return zip_bytes
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class FakeSession:
+            def get(self, url, timeout=None):
+                return FakeResponse()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        return FakeSession()
+
+    @pytest.mark.asyncio
+    async def test_content_in_root_installs_from_repo_root(
+        self, integration_manager
+    ):
+        manifest = json.dumps(
+            {
+                "domain": "leviton_decora_smart_wifi",
+                "name": "Leviton Decora Smart Wi-Fi",
+                "version": "2.5.0",
+                "config_flow": True,
+                "requirements": [],
+            }
+        )
+        zip_bytes = self._build_zip(
+            Path("unused.zip"),
+            {
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/hacs.json": json.dumps(
+                    {"name": "Leviton", "content_in_root": True}
+                ),
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/manifest.json": manifest,
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/__init__.py": "",
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/light.py": "",
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/api/__init__.py": "",
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/translations/en.json": "{}",
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/README.md": "readme",
+                "home-assistant-leviton-decora-smart-wifi-2.5.0/.github/workflows/x.yml": "",
+            },
+        )
+
+        with patch(
+            "shim.integrations.manager.github_session",
+            return_value=self._fake_session(zip_bytes),
+        ):
+            actual_domain = await integration_manager._download_integration(
+                "https://github.com/schmittx/home-assistant-leviton-decora-smart-wifi",
+                "leviton_decora_smart_wifi",
+                "2.5.0",
+            )
+
+        assert actual_domain == "leviton_decora_smart_wifi"
+        installed = integration_manager._integrations_dir / actual_domain
+        assert (installed / "manifest.json").exists()
+        assert (installed / "__init__.py").exists()
+        assert (installed / "light.py").exists()
+        assert (installed / "api" / "__init__.py").exists()
+        assert (installed / "translations" / "en.json").exists()
+        # Repo metadata is not copied into the integration folder
+        assert not (installed / "hacs.json").exists()
+        assert not (installed / "README.md").exists()
+        assert not (installed / ".github").exists()
+
+    @pytest.mark.asyncio
+    async def test_custom_components_archive_still_works(self, integration_manager):
+        manifest = json.dumps(
+            {
+                "domain": "standard",
+                "name": "Standard",
+                "version": "1.0.0",
+                "requirements": [],
+            }
+        )
+        zip_bytes = self._build_zip(
+            Path("unused.zip"),
+            {
+                "repo-1.0.0/custom_components/standard/manifest.json": manifest,
+                "repo-1.0.0/custom_components/standard/__init__.py": "",
+                "repo-1.0.0/hacs.json": json.dumps({"name": "Standard"}),
+            },
+        )
+
+        with patch(
+            "shim.integrations.manager.github_session",
+            return_value=self._fake_session(zip_bytes),
+        ):
+            actual_domain = await integration_manager._download_integration(
+                "https://github.com/owner/repo", "standard", "1.0.0"
+            )
+
+        assert actual_domain == "standard"
+        installed = integration_manager._integrations_dir / actual_domain
+        assert (installed / "manifest.json").exists()
+        assert (installed / "__init__.py").exists()
+
+    @pytest.mark.asyncio
+    async def test_archive_without_integration_still_fails(self, integration_manager):
+        zip_bytes = self._build_zip(
+            Path("unused.zip"), {"repo-1.0.0/README.md": "nothing here"}
+        )
+
+        with patch(
+            "shim.integrations.manager.github_session",
+            return_value=self._fake_session(zip_bytes),
+        ):
+            with pytest.raises(Exception, match="No custom_components folder"):
+                await integration_manager._download_integration(
+                    "https://github.com/owner/repo", "nothing", "1.0.0"
+                )
 
 
 if __name__ == "__main__":

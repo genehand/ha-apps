@@ -117,6 +117,49 @@ def _find_first_subdirectory(path: Path) -> Optional[Path]:
     return None
 
 
+# Repo-level files/dirs that are never part of an integration when its content
+# lives at the repository root (hacs.json content_in_root: true).
+_ROOT_COPY_IGNORE = {
+    ".git",
+    ".github",
+    ".gitignore",
+    ".gitattributes",
+    ".devcontainer",
+    ".vscode",
+    ".idea",
+    ".editorconfig",
+    ".pre-commit-config.yaml",
+    "hacs.json",
+    "LICENSE",
+    "LICENSE.md",
+    "README.md",
+}
+
+
+def _find_archive_root(extract_dir: Path) -> Path:
+    """Return the repo root of an extracted GitHub archive.
+
+    GitHub archives wrap the repo in a single ``<repo>-<ref>/`` directory.
+    """
+    items = list(extract_dir.iterdir())
+    if len(items) == 1 and items[0].is_dir():
+        return items[0]
+    return extract_dir
+
+
+def _copy_integration_root(src: Path, dst: Path) -> None:
+    """Copy a root-level integration into dst, skipping repo metadata."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        if item.name in _ROOT_COPY_IGNORE:
+            continue
+        target = dst / item.name
+        if item.is_dir():
+            shutil.copytree(item, target)
+        else:
+            shutil.copy2(item, target)
+
+
 _LOGGER = get_logger(__name__)
 
 # HACS CDN data endpoint
@@ -1848,23 +1891,50 @@ class IntegrationManager:
 
             await asyncio.to_thread(_extract_zip, zip_path, extract_dir)
 
-            # Find custom_components folder
-            custom_components_dir = await asyncio.to_thread(
-                _find_custom_components_dir, extract_dir
-            )
+            # Locate the integration's content inside the archive. HACS repos
+            # either ship custom_components/<domain>/ or, with
+            # content_in_root: true in hacs.json, put the integration files
+            # (manifest.json included) at the repository root.
+            archive_root = await asyncio.to_thread(_find_archive_root, extract_dir)
 
-            if not custom_components_dir:
-                raise Exception("No custom_components folder found in archive")
+            content_in_root = False
+            hacs_json = archive_root / "hacs.json"
+            if hacs_json.exists():
+                try:
+                    hacs_config = await asyncio.to_thread(_read_json, hacs_json)
+                    content_in_root = bool(
+                        isinstance(hacs_config, dict)
+                        and hacs_config.get("content_in_root", False)
+                    )
+                except Exception as e:
+                    _LOGGER.debug(f"Ignoring unreadable hacs.json: {e}")
 
-            # Find the integration folder in custom_components
-            source_dir = await asyncio.to_thread(
-                _find_first_subdirectory, custom_components_dir
-            )
-
-            if not source_dir or not source_dir.exists():
-                raise Exception(
-                    f"Could not find integration folder in custom_components"
+            copy_root = False
+            if content_in_root and (archive_root / "manifest.json").exists():
+                source_dir: Optional[Path] = archive_root
+                copy_root = True
+            else:
+                # Find custom_components folder
+                custom_components_dir = await asyncio.to_thread(
+                    _find_custom_components_dir, extract_dir
                 )
+
+                if custom_components_dir:
+                    # Find the integration folder in custom_components
+                    source_dir = await asyncio.to_thread(
+                        _find_first_subdirectory, custom_components_dir
+                    )
+                    if not source_dir or not source_dir.exists():
+                        raise Exception(
+                            f"Could not find integration folder in custom_components"
+                        )
+                elif (archive_root / "manifest.json").exists():
+                    # Lenient fallback: a root-level integration that doesn't
+                    # declare content_in_root in hacs.json.
+                    source_dir = archive_root
+                    copy_root = True
+                else:
+                    raise Exception("No custom_components folder found in archive")
 
             # Read manifest to get the actual domain
             manifest_path = source_dir / "manifest.json"
@@ -1879,7 +1949,12 @@ class IntegrationManager:
             if integration_dir.exists():
                 await asyncio.to_thread(_rmtree, integration_dir)
 
-            await asyncio.to_thread(_copytree, source_dir, integration_dir)
+            if copy_root:
+                await asyncio.to_thread(
+                    _copy_integration_root, source_dir, integration_dir
+                )
+            else:
+                await asyncio.to_thread(_copytree, source_dir, integration_dir)
             _LOGGER.info(f"Installed {domain} as {actual_domain} from manifest")
 
             return actual_domain
