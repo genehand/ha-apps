@@ -299,6 +299,29 @@ class TestHomeAssistantComponentImports:
         assert DEFAULT_MAX_KELVIN == 6535
         assert ConstLightEntityFeature.EFFECT == 4
 
+    def test_light_service_argument_import(self):
+        """`LightServiceArgument` is importable from both light and light.const.
+
+        The Leviton Decora Smart Wi-Fi light platform reads
+        `LightServiceArgument.BRIGHTNESS` out of turn-on kwargs through the
+        package root, so its absence fails the whole light platform import.
+        """
+        from homeassistant.components.light import (
+            LightService,
+            LightServiceArgument,
+        )
+        from homeassistant.components.light.const import (
+            LightService as ConstLightService,
+            LightServiceArgument as ConstLightServiceArgument,
+        )
+
+        assert LightServiceArgument.BRIGHTNESS == "brightness"
+        assert LightServiceArgument.COLOR_TEMP_KELVIN == "color_temp_kelvin"
+        assert LightServiceArgument.TRANSITION == "transition"
+        assert LightService.TURN_ON == "turn_on"
+        assert ConstLightService is LightService
+        assert ConstLightServiceArgument is LightServiceArgument
+
 
 class TestConfigFlowResult:
     """Tests for ConfigFlowResult import compatibility."""
