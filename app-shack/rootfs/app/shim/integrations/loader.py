@@ -11,7 +11,11 @@ import importlib.util
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Callable
 
-from ..exception_messages import exception_message
+from ..exception_messages import (
+    async_load_exception_translations,
+    clear_exception_translations,
+    exception_message,
+)
 from ..logging import get_logger, set_current_integration
 from ..hass import HomeAssistant
 from ..models import ConfigEntry, _slugify_name
@@ -190,6 +194,11 @@ class IntegrationLoader:
             _LOGGER.debug(f"Setting up {domain} with entry {entry.entry_id}")
 
             module = self._loaded_integrations[domain]
+
+            # Preload exception translations off the event loop, like HA's
+            # ``async_load_integrations`` before component setup, so error
+            # paths reading ``str(err)`` only hit the cache.
+            await async_load_exception_translations(domain)
 
             # Call async_setup first (initializes hass.data[domain] and global state)
             if hasattr(module, "async_setup"):
@@ -613,6 +622,8 @@ class IntegrationLoader:
             _LOGGER.debug(
                 f"Dropped hass.data['{domain}'] left by the previous module generation"
             )
+        # A re-import may point at freshly installed translations.
+        clear_exception_translations(domain)
 
     async def _remove_domain_entities(
         self,
@@ -1298,6 +1309,11 @@ class IntegrationLoader:
             set_current_integration(domain)
 
             module = self._loaded_integrations[domain]
+
+            # Preload exception translations off the event loop, like HA's
+            # ``async_load_integrations`` before component setup, so error
+            # paths reading ``str(err)`` only hit the cache.
+            await async_load_exception_translations(domain)
 
             # Call async_setup first (initializes hass.data[domain] and global state)
             # This is needed because options flows may access hass.data[DOMAIN]

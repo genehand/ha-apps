@@ -230,3 +230,28 @@ async def test_loader_retries_instead_of_setting_up_platforms(
         for record in caplog.records
     )
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+async def test_subclass_can_forward_log_failures_positionally(tmp_path):
+    """moonraker overrides _async_refresh and calls super()._async_refresh(False).
+
+    The upstream signature accepts ``log_failures`` positionally; making it
+    keyword-only broke moonraker's setup with a TypeError.
+    """
+    from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+
+    hass = HomeAssistant(config_dir=tmp_path)
+
+    class ForwardingCoordinator(DataUpdateCoordinator):
+        async def _async_update_data(self):
+            return {"ok": True}
+
+        async def _async_refresh(self, log_failures: bool = True, *args, **kwargs):
+            return await super()._async_refresh(False, *args, **kwargs)
+
+    coordinator = ForwardingCoordinator(
+        hass, logging.getLogger("test.coordinator"), name="forwarding"
+    )
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success is True
+    assert coordinator.data == {"ok": True}

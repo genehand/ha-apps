@@ -11,7 +11,11 @@ import asyncio
 
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 
-from ..exception_messages import exception_message, translate_exception_message
+from ..exception_messages import (
+    async_load_exception_translations,
+    exception_message,
+    translate_exception_message,
+)
 from ..logging import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -201,12 +205,22 @@ class DataUpdateCoordinator(Generic[T]):
         """Refresh data and log errors."""
         await self._async_refresh()
 
-    async def _async_refresh(self, *, log_failures=True):
+    async def _async_refresh(
+        self,
+        log_failures: bool = True,
+        raise_on_auth_failed: bool = False,
+        scheduled: bool = False,
+        raise_on_entry_error: bool = False,
+    ):
         """Refresh data, logging failures when ``log_failures`` is set.
 
         ``async_config_entry_first_refresh`` passes ``log_failures=False`` like
         upstream: the setup retry path logs the entry as not ready once, instead
         of every coordinator logging an error on top of it.
+
+        The full upstream parameter list is accepted (positionally or by
+        keyword) because subclasses like moonraker override this method and
+        forward ``log_failures`` positionally to ``super()._async_refresh``.
         """
         if self._shutdown_requested:
             _LOGGER.debug(
@@ -231,6 +245,10 @@ class DataUpdateCoordinator(Generic[T]):
             # transitioning from a successful state, and log an unreachable
             # device at info level (HA 2026.12) instead of as an error.
             self.last_exception = err
+            if log_failures and err.translation_domain and err.translation_key:
+                # Warm the translation cache off the event loop before
+                # ``str(err)`` resolves the message from it.
+                await async_load_exception_translations(err.translation_domain)
             if self._last_update_success:
                 if log_failures:
                     if isinstance(err, UpdateFailedUnreachable):
@@ -298,7 +316,11 @@ class DataUpdateCoordinator(Generic[T]):
         ``coordinator.data is None`` and every platform dies with an
         ``AttributeError`` while setting up entities.
         """
-        await self._async_refresh(log_failures=False)
+        await self._async_refresh(
+            log_failures=False,
+            raise_on_auth_failed=True,
+            raise_on_entry_error=True,
+        )
         if self.last_update_success:
             return
 
@@ -312,6 +334,7 @@ class DataUpdateCoordinator(Generic[T]):
             translation_domain = "homeassistant"
         placeholders = getattr(cause, "translation_placeholders", None)
         if translation_domain and translation_key:
+            await async_load_exception_translations(translation_domain)
             message = translate_exception_message(
                 translation_domain, translation_key, placeholders
             )
