@@ -5,9 +5,13 @@ Provides DataUpdateCoordinator, CoordinatorEntity, and UpdateFailed.
 
 import sys
 import types
+import urllib.error
 from typing import Generic, TypeVar, Optional
 import asyncio
 
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+
+from ..exception_messages import exception_message, translate_exception_message
 from ..logging import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -195,6 +199,15 @@ class DataUpdateCoordinator(Generic[T]):
 
     async def async_refresh(self):
         """Refresh data and log errors."""
+        await self._async_refresh()
+
+    async def _async_refresh(self, *, log_failures=True):
+        """Refresh data, logging failures when ``log_failures`` is set.
+
+        ``async_config_entry_first_refresh`` passes ``log_failures=False`` like
+        upstream: the setup retry path logs the entry as not ready once, instead
+        of every coordinator logging an error on top of it.
+        """
         if self._shutdown_requested:
             _LOGGER.debug(
                 f"Coordinator '{self.name}' refresh skipped: shutdown requested"
@@ -219,10 +232,11 @@ class DataUpdateCoordinator(Generic[T]):
             # device at info level (HA 2026.12) instead of as an error.
             self.last_exception = err
             if self._last_update_success:
-                if isinstance(err, UpdateFailedUnreachable):
-                    self.logger.info(f"{self.name} is unavailable: {err}")
-                else:
-                    self.logger.error(f"Error fetching {self.name} data: {err}")
+                if log_failures:
+                    if isinstance(err, UpdateFailedUnreachable):
+                        self.logger.info(f"{self.name} is unavailable: {err}")
+                    else:
+                        self.logger.error(f"Error fetching {self.name} data: {err}")
             self._last_update_success = False
         except (UnboundLocalError, NameError) as e:
             # Handle buggy integrations that use 'raise X from error' where
@@ -232,15 +246,18 @@ class DataUpdateCoordinator(Generic[T]):
                 "not associated" in error_str or "not defined" in error_str
             ):
                 msg = f"Integration bug: tried to chain from undefined error variable in {self.name}"
-                self.logger.error(f"Error fetching {self.name} data: {msg}")
+                if log_failures:
+                    self.logger.error(f"Error fetching {self.name} data: {msg}")
                 self._last_update_success = False
                 self.last_exception = e
             else:
-                self.logger.error(f"Error fetching {self.name} data: {e}")
+                if log_failures:
+                    self.logger.error(f"Error fetching {self.name} data: {e}")
                 self._last_update_success = False
                 self.last_exception = e
         except Exception as e:
-            self.logger.error(f"Error fetching {self.name} data: {e}")
+            if log_failures:
+                self.logger.error(f"Error fetching {self.name} data: {e}")
             self._last_update_success = False
             self.last_exception = e
 
@@ -274,8 +291,39 @@ class DataUpdateCoordinator(Generic[T]):
         await self.async_refresh()
 
     async def async_config_entry_first_refresh(self):
-        """Perform first refresh on config entry setup."""
-        await self.async_refresh()
+        """Perform first refresh on config entry setup.
+
+        Raises ``ConfigEntryNotReady`` when the first update failed, like
+        upstream. Without this the integration carries on with
+        ``coordinator.data is None`` and every platform dies with an
+        ``AttributeError`` while setting up entities.
+        """
+        await self._async_refresh(log_failures=False)
+        if self.last_update_success:
+            return
+
+        cause = self.last_exception
+        translation_domain = getattr(cause, "translation_domain", None)
+        translation_key = getattr(cause, "translation_key", None)
+        # Errors the coordinator handles itself have no translation of their own.
+        if translation_key is None and (
+            translation_key := _setup_retry_translation_key(cause)
+        ):
+            translation_domain = "homeassistant"
+        placeholders = getattr(cause, "translation_placeholders", None)
+        if translation_domain and translation_key:
+            message = translate_exception_message(
+                translation_domain, translation_key, placeholders
+            )
+        else:
+            message = exception_message(cause)
+        raise ConfigEntryNotReady(
+            message,
+            translation_domain=translation_domain,
+            translation_key=translation_key,
+            translation_placeholders=placeholders,
+            retry_after=getattr(cause, "retry_after", None),
+        ) from cause
 
     def async_set_updated_data(self, data):
         """Manually update data, notify listeners and reset update failure."""
@@ -289,34 +337,70 @@ class DataUpdateCoordinator(Generic[T]):
         return self._last_update_success
 
 
-class UpdateFailed(Exception):
+def _setup_retry_translation_key(cause):
+    """Return the built-in translation key for a generic setup failure."""
+    if cause is None:
+        return None
+    import socket
+
+    if isinstance(cause, (TimeoutError, socket.timeout, urllib.error.URLError)):
+        if isinstance(cause, urllib.error.URLError) and not isinstance(
+            cause.reason, TimeoutError
+        ):
+            return "update_failed"
+        return "update_failed_timeout"
+    try:
+        from aiohttp import ClientError
+    except ImportError:  # pragma: no cover - aiohttp is a hard dependency
+        return None
+    if isinstance(cause, ClientError):
+        return "update_failed"
+    return None
+
+
+class UpdateFailed(HomeAssistantError):
     """Exception to indicate an update failure.
 
     Handles malformed messages that integrations might pass,
     such as printf-style format strings without proper formatting.
 
-    ``message`` is optional to match Home Assistant, and ``retry_after`` (HA
-    2025.11) is carried on the exception like upstream's, so integrations that set
-    it and read it back see the same value.
+    Subclasses ``HomeAssistantError`` like upstream's, so the translation
+    arguments integrations pass (``translation_domain``, ``translation_key``,
+    ``translation_placeholders``) are kept and ``str()`` renders the translated
+    message instead of an empty string. ``retry_after`` (HA 2025.11) is carried
+    on the exception like upstream's.
     """
 
-    def __init__(self, message="", *args, retry_after=None, **kwargs):
-        # Handle the case where message is a printf-style format string
+    def __init__(self, *args, retry_after=None, **kwargs):
+        # Handle the case where the message is a printf-style format string
         # but args weren't properly passed (common integration bug)
-        if isinstance(message, str) and "%" in message and not args:
+        if len(args) == 1 and isinstance(args[0], str) and "%" in args[0]:
             # Convert to a safe string without formatting
-            message = (
-                message.replace("%s", "?").replace("%d", "?").replace("%r", "?")
+            args = (
+                args[0].replace("%s", "?").replace("%d", "?").replace("%r", "?"),
             )
         # Handle the normal case with proper formatting
-        elif args:
+        elif len(args) > 1 and isinstance(args[0], str):
             try:
-                message = message % args
+                args = (args[0] % args[1:],)
             except (TypeError, ValueError):
                 # If formatting fails, use the raw message
-                pass
-        super().__init__(message)
+                args = (args[0],)
+        super().__init__(*args, **kwargs)
         self.retry_after = retry_after
+
+    def __str__(self):
+        if self._message is not None:
+            return self._message
+        if self.generate_message and self.translation_key:
+            self._message = translate_exception_message(
+                self.translation_domain,
+                self.translation_key,
+                self.translation_placeholders,
+            )
+            return self._message
+        self._message = Exception.__str__(self)
+        return self._message
 
 
 class UpdateFailedUnreachable(UpdateFailed):

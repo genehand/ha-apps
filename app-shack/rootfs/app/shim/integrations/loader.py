@@ -11,6 +11,7 @@ import importlib.util
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Callable
 
+from ..exception_messages import exception_message
 from ..logging import get_logger, set_current_integration
 from ..hass import HomeAssistant
 from ..models import ConfigEntry, _slugify_name
@@ -293,7 +294,7 @@ class IntegrationLoader:
                 # setup_error (HA error handling parity).
                 _LOGGER.warning(
                     f"Config entry '{entry.title}' for {domain} integration "
-                    f"could not authenticate: {e or 'no reason given'}"
+                    f"could not authenticate: {exception_message(e) or 'no reason given'}"
                 )
                 entry.state = "setup_error"
                 await entry._run_unload_callbacks(self._hass)
@@ -399,7 +400,8 @@ class IntegrationLoader:
         entry.state = "setup_retry"
         _LOGGER.info(
             f"Config entry '{entry.title}' for {entry.domain} integration not "
-            f"ready yet: {err or 'no reason given'}; retrying in {wait_time} seconds"
+            f"ready yet: {exception_message(err) or 'no reason given'}; "
+            f"retrying in {wait_time} seconds"
         )
 
         cancel_retry = getattr(entry, "_cancel_retry_setup", None)
