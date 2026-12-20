@@ -223,19 +223,9 @@ class SensorEntity(Entity):
         """Return the name of the entity."""
         if hasattr(self, "_attr_name") and self._attr_name is not None:
             return self._attr_name
-        if hasattr(self, "entity_description") and self.entity_description is not None:
-            # First check for explicit name
-            name = self.entity_description.name
-            if name:
-                return name
-            # Fall back to translation_key converted to readable name
-            translation_key = getattr(self.entity_description, "translation_key", None)
-            if translation_key:
-                return self._translation_key_to_name(translation_key)
-            # Fall back to key converted to readable name
-            key = getattr(self.entity_description, "key", None)
-            if key:
-                return self._translation_key_to_name(key)
+        description = getattr(self, "entity_description", None)
+        if description is not None:
+            return self._description_name(description)
         # Fall back to parent class name property
         return super().name
 

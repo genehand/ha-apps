@@ -4,10 +4,11 @@ Provides Entity base class and entity registry functionality.
 """
 
 from enum import Enum, StrEnum
-from typing import Any, Dict, List, Optional, Callable, Set, Union
+from typing import Any, Dict, List, Mapping, Optional, Callable, Set, Union
 import asyncio
 from datetime import datetime
 
+from .entity_translations import translate_entity_name
 from .logging import get_logger
 from .frozen_dataclass_compat import FrozenOrThawed
 
@@ -55,9 +56,11 @@ class EntityDescription(metaclass=FrozenOrThawed, frozen_or_thawed=True):
     entity_registry_enabled_default: bool = True
     entity_registry_visible_default: bool = True
     has_entity_name: bool = False
+    force_update: bool = False
     icon: Optional[str] = None
     name: Optional[str] = None
     translation_key: Optional[str] = None
+    translation_placeholders: Optional[Mapping[str, str]] = None
     unit_of_measurement: Optional[str] = None
     disabled_by_default: bool = False
 
@@ -1161,27 +1164,77 @@ class Entity:
         self._available = True
 
     @EntityAttribute
+    def translation_key(self) -> Optional[str]:
+        """Return the translation key to translate the entity's name and states."""
+        if hasattr(self, "_attr_translation_key"):
+            return self._attr_translation_key
+        description = getattr(self, "entity_description", None)
+        if description is not None:
+            return getattr(description, "translation_key", None)
+        return None
+
+    @EntityAttribute
+    def translation_placeholders(self) -> Mapping[str, str]:
+        """Return the placeholders substituted into the translated name."""
+        if hasattr(self, "_attr_translation_placeholders"):
+            return self._attr_translation_placeholders or {}
+        description = getattr(self, "entity_description", None)
+        if description is not None:
+            return getattr(description, "translation_placeholders", None) or {}
+        return {}
+
+    def _translated_name(self, translation_key: str) -> Optional[str]:
+        """Return the integration's translated name for ``translation_key``.
+
+        Reads ``entity.<platform>.<translation_key>.name`` from the
+        integration's English translations and substitutes
+        ``self.translation_placeholders``; returns ``None`` when unavailable so
+        callers fall back to deriving a name from the key.
+        """
+        platform = getattr(self.platform, "platform_name", None)
+        return translate_entity_name(
+            self.integration_domain,
+            platform,
+            translation_key,
+            self.translation_placeholders,
+        )
+
+    def _description_name(self, description: Any) -> Optional[str]:
+        """Return the name an entity description resolves to, if any."""
+        if description is None:
+            return None
+        # First check for explicit name
+        name = getattr(description, "name", None)
+        if name:
+            return name
+        # Then the integration's translated name (with placeholders)
+        translation_key = getattr(description, "translation_key", None)
+        if translation_key:
+            translated = self._translated_name(translation_key)
+            if translated is not None:
+                return translated
+            return self._translation_key_to_name(translation_key)
+        # Fall back to key converted to readable name
+        key = getattr(description, "key", None)
+        if key:
+            return self._translation_key_to_name(key)
+        return None
+
+    @EntityAttribute
     def name(self) -> Optional[str]:
         """Return the name of the entity."""
         if self._attr_name is not None:
             return self._attr_name
         # Check entity_description for name
-        if hasattr(self, "entity_description") and self.entity_description is not None:
-            # First check for explicit name
-            name = getattr(self.entity_description, "name", None)
-            if name:
-                return name
-            # Fall back to translation_key converted to readable name
-            translation_key = getattr(self.entity_description, "translation_key", None)
-            if translation_key:
-                return self._translation_key_to_name(translation_key)
-            # Fall back to key converted to readable name
-            key = getattr(self.entity_description, "key", None)
-            if key:
-                return self._translation_key_to_name(key)
+        description = getattr(self, "entity_description", None)
+        if description is not None:
+            return self._description_name(description)
         # Fall back to _attr_translation_key if set
         translation_key = getattr(self, "_attr_translation_key", None)
         if translation_key:
+            translated = self._translated_name(translation_key)
+            if translated is not None:
+                return translated
             return self._translation_key_to_name(translation_key)
         return None
 
@@ -1330,11 +1383,6 @@ class Entity:
             if value is not None:
                 return value
         return getattr(self, "_attr_entity_registry_visible_default", True)
-
-    @EntityAttribute
-    def translation_placeholders(self) -> Optional[Dict[str, str]]:
-        """Return translation placeholders."""
-        return getattr(self, "_attr_translation_placeholders", None)
 
     @EntityAttribute
     def capability_attributes(self) -> Optional[Dict[str, Any]]:

@@ -31,14 +31,14 @@ _exceptions_cache: dict[tuple[str, str | None], dict[str, Any]] = {}
 _pending_loads: dict[tuple[str, str | None], asyncio.Task[dict[str, Any]]] = {}
 
 
-def _cache_key(domain: str) -> tuple[str, str | None]:
+def translations_cache_key(domain: str) -> tuple[str, str | None]:
     """Return the cache key for ``domain``'s currently imported module."""
     module = sys.modules.get(f"custom_components.{domain}")
     module_file = getattr(module, "__file__", None) if module is not None else None
     return domain, module_file
 
 
-def _candidate_files(domain: str) -> list[Path]:
+def translation_files(domain: str) -> list[Path]:
     """Return the translation files that may hold ``domain``'s exceptions."""
     directories: list[Path] = []
 
@@ -80,9 +80,9 @@ def _load_exceptions_sync(domain: str) -> dict[str, Any]:
     Suitable for ``asyncio.to_thread``; also called directly when no event
     loop is running (module init, sync tests).
     """
-    key = _cache_key(domain)
+    key = translations_cache_key(domain)
     result: dict[str, Any] = {}
-    for path in _candidate_files(domain):
+    for path in translation_files(domain):
         if not path.is_file():
             continue
         try:
@@ -112,7 +112,7 @@ async def async_load_exception_translations(domain: str) -> dict[str, Any]:
     preloaded in a worker thread so the synchronous ``__str__`` path only ever
     reads from the cache.
     """
-    key = _cache_key(domain)
+    key = translations_cache_key(domain)
     cached = _exceptions_cache.get(key)
     if cached is not None:
         return cached
@@ -154,7 +154,7 @@ def _load_exceptions(domain: str) -> dict[str, Any]:
     for this call (the caller falls back to the translation key, which is what
     upstream returns for uncached translations).
     """
-    key = _cache_key(domain)
+    key = translations_cache_key(domain)
     cached = _exceptions_cache.get(key)
     if cached is not None:
         return cached

@@ -570,6 +570,34 @@ class ConfigEntries:
                         async def _do_add():
                             for entity in entities:
                                 try:
+                                    # HA's add lifecycle: the entity gets hass +
+                                    # its platform before its id/name are read,
+                                    # then async_prepare_to_add_to_hass() runs,
+                                    # and only then does the platform process its
+                                    # registry entry (enabled/disabled, filters).
+                                    # The domain stamps are set here too so
+                                    # entity.name can resolve the integration's
+                                    # translated entity names (translation_key +
+                                    # translation_placeholders) from the start.
+                                    entity._attr_integration_domain = entry.domain
+                                    entity._attr_config_entry_id = entry.entry_id
+                                    entity.hass = self._hass
+                                    entity_platform = _entity_platform_for_entity(
+                                        self._hass, platform_name, entry
+                                    )
+                                    if callable(
+                                        getattr(
+                                            entity, "add_to_platform_start", None
+                                        )
+                                    ):
+                                        entity.add_to_platform_start(
+                                            self._hass, entity_platform, None
+                                        )
+                                    else:
+                                        # Not a shim Entity subclass; set the same
+                                        # attributes HA's platform would.
+                                        entity.platform = entity_platform
+
                                     # Generate entity_id if not set
                                     _LOGGER.debug(
                                         f"Entity {type(entity).__name__}: entity_id={getattr(entity, 'entity_id', None)}, unique_id={getattr(entity, 'unique_id', None)}, name={getattr(entity, 'name', None)}"
@@ -602,28 +630,6 @@ class ConfigEntries:
                                             entity.entity_id = (
                                                 f"{platform}.unknown_{id(entity)}"
                                             )
-
-                                    # HA's add lifecycle, in HA's order: the
-                                    # entity gets hass + its platform, then
-                                    # async_prepare_to_add_to_hass() runs, and
-                                    # only then does the platform process its
-                                    # registry entry (enabled/disabled, filters).
-                                    entity.hass = self._hass
-                                    entity_platform = _entity_platform_for_entity(
-                                        self._hass, platform_name, entry
-                                    )
-                                    if callable(
-                                        getattr(
-                                            entity, "add_to_platform_start", None
-                                        )
-                                    ):
-                                        entity.add_to_platform_start(
-                                            self._hass, entity_platform, None
-                                        )
-                                    else:
-                                        # Not a shim Entity subclass; set the same
-                                        # attributes HA's platform would.
-                                        entity.platform = entity_platform
 
                                     # Runs on every add attempt, including ones
                                     # that end up aborted (e.g. disabled
@@ -668,9 +674,6 @@ class ConfigEntries:
                                             f"but still publishing to MQTT for optional enable"
                                         )
 
-                                    # Set integration domain and config entry for tracking
-                                    entity._attr_integration_domain = entry.domain
-                                    entity._attr_config_entry_id = entry.entry_id
                                     # Register entity with loader under platform domain
                                     entity_registered = True
                                     if (
