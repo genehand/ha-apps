@@ -4,12 +4,13 @@ CDN URLs, error message translations, and other static configuration.
 """
 
 # CDN URLs for CSS and JS libraries
-PICO_CSS_URL = "https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
-PICO_COLORS_URL = "https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.colors.min.css"
+# Blades is the maintained successor to Pico CSS (and a drop-in replacement:
+# it keeps the --pico-* CSS variables the templates style against).
+BLADES_CSS_URL = "https://cdn.jsdelivr.net/npm/@sveti/blades@3/css/blades.min.css"
 
 # https://htmx.org/docs/#installing
-HTMX_URL = "https://cdn.jsdelivr.net/npm/htmx.org@2.0.10/dist/htmx.min.js"
-HTMX_SRI = "sha384-H5SrcfygHmAuTDZphMHqBJLc3FhssKjG7w/CeCpFReSfwBWDTKpkzPP8c+cLsK+V"
+HTMX_URL = "https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js"
+HTMX_SRI = "sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg"
 
 # Integration brand assets, mirroring homeassistant/components/brands/const.py.
 # Custom integrations may ship a ``brand/`` directory; when they do not, the

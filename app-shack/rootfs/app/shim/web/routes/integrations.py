@@ -13,7 +13,6 @@ from fastapi.responses import HTMLResponse
 
 import markdown
 
-from ..const import PICO_COLORS_URL, PICO_CSS_URL
 from ..renderers import (
     check_loading,
     get_detail_redirect,
@@ -374,7 +373,7 @@ def register_routes(app: FastAPI, shim_manager, template_dir: Path) -> None:
         if unsupported_entry:
             reason = unsupported_entry.get("reason", "No reason provided")
             return HTMLResponse(
-                f'<span class="pico-color-orange-500" style="font-weight: 600;" '
+                f'<span class="text-orange" style="font-weight: 600;" '
                 f'title="{reason}">\u2717 Unsupported</span>',
                 status_code=400,
             )
@@ -395,13 +394,13 @@ def register_routes(app: FastAPI, shim_manager, template_dir: Path) -> None:
         # Check if it's a task (async) or boolean (sync/legacy)
         if isinstance(result, InstallTask):
             return HTMLResponse(
-                f'<span class="pico-color-jade-500" style="font-weight: 600;" '
+                f'<span class="text-jade" style="font-weight: 600;" '
                 f'hx-get="api/install-status/{full_name}" '
                 f'hx-trigger="every 2s" hx-swap="outerHTML">Installing...</span>'
             )
         elif result:
             return HTMLResponse(
-                '<span class="pico-color-jade-500" style="font-weight: 600;">\u2713 Installed</span>'
+                '<span class="text-jade" style="font-weight: 600;">\u2713 Installed</span>'
             )
         else:
             return HTMLResponse(
@@ -423,7 +422,7 @@ def register_routes(app: FastAPI, shim_manager, template_dir: Path) -> None:
             )
             if info:
                 return HTMLResponse(
-                    '<span class="pico-color-jade-500" style="font-weight: 600;">\u2713 Installed</span>'
+                    '<span class="text-jade" style="font-weight: 600;">\u2713 Installed</span>'
                 )
             return HTMLResponse('<span style="color: #999;">Not found</span>')
 
@@ -431,19 +430,19 @@ def register_routes(app: FastAPI, shim_manager, template_dir: Path) -> None:
 
         if task.status == "pending":
             return HTMLResponse(
-                f'<span {polling_attrs} class="pico-color-jade-500" style="font-weight: 600;"><span class="spinner"></span> Pending...</span>'
+                f'<span {polling_attrs} class="text-jade" style="font-weight: 600;"><span class="spinner"></span> Pending...</span>'
             )
         elif task.status == "downloading":
             return HTMLResponse(
-                f'<span {polling_attrs} class="pico-color-jade-500" style="font-weight: 600;"><span class="spinner"></span> Downloading...</span>'
+                f'<span {polling_attrs} class="text-jade" style="font-weight: 600;"><span class="spinner"></span> Downloading...</span>'
             )
         elif task.status == "installing":
             return HTMLResponse(
-                f'<span {polling_attrs} class="pico-color-jade-500" style="font-weight: 600;"><span class="spinner"></span> Installing...</span>'
+                f'<span {polling_attrs} class="text-jade" style="font-weight: 600;"><span class="spinner"></span> Installing...</span>'
             )
         elif task.status == "complete":
             response = HTMLResponse(
-                '<span class="pico-color-jade-500" style="font-weight: 600;">\u2713 Installed</span>'
+                '<span class="text-jade" style="font-weight: 600;">\u2713 Installed</span>'
             )
             response.headers["HX-Trigger"] = '{"reloadPage": {}}'
             return response

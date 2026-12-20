@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
     <title>{% block title %}Shack{% endblock %}</title>
-    <link rel="stylesheet" href="{{ PICO_CSS_URL }}">
-    <link rel="stylesheet" href="{{ PICO_COLORS_URL }}">
+    <link rel="stylesheet" href="{{ BLADES_CSS_URL }}">
     <script src="{{ HTMX_URL }}" integrity="{{ HTMX_SRI }}" crossorigin="anonymous"></script>
     <style>
         .theme-toggle {
@@ -28,6 +28,47 @@
         }
         :root {
             --pico-font-size: 1rem;
+            /* Accent palette used by the color utilities below. Blades ships
+               the main framework only (with the same --pico-* custom
+               properties), not Pico's optional color-utility plugin. */
+            --shack-jade-350: #00b478;
+            --shack-jade-500: #00895a;
+            --shack-jade-550: #007a50;
+            --shack-zinc-750: #373c44;
+            --shack-red-500: #d93526;
+            --shack-amber-500: #977000;
+            --shack-grey-500: #777777;
+            --shack-orange-500: #d24317;
+        }
+        /* Color utilities replacing the old .pico-color-* / .pico-background-*
+           / .pico-border-primary-500 classes. */
+        .text-muted {
+            color: var(--pico-muted-color);
+        }
+        .text-primary {
+            color: var(--pico-primary);
+        }
+        .text-jade {
+            color: var(--shack-jade-500);
+        }
+        .text-red {
+            color: var(--shack-red-500);
+        }
+        .text-amber {
+            color: var(--shack-amber-500);
+        }
+        .text-grey {
+            color: var(--shack-grey-500);
+        }
+        .text-orange {
+            color: var(--shack-orange-500);
+        }
+        .border-primary {
+            border-color: var(--pico-primary);
+        }
+        .background-red {
+            background-color: var(--shack-red-500);
+            color: var(--pico-primary-inverse);
         }
         button {
             height: 2.5rem;
@@ -65,13 +106,13 @@
             border-left: 4px solid var(--pico-muted-border-color);
         }
         .integration-item.enabled {
-            border-left-color: var(--pico-color-jade-350);
+            border-left-color: var(--shack-jade-350);
         }
         .integration-item.disabled {
-            border-left-color: var(--pico-color-zinc-750);
+            border-left-color: var(--shack-zinc-750);
         }
         .integration-item.error {
-            border-left-color: var(--pico-color-red-500);
+            border-left-color: var(--shack-red-500);
         }
         .update-badge {
             background: var(--pico-primary);
@@ -82,7 +123,7 @@
             margin-left: 10px;
         }
         .verified-badge {
-            background: var(--pico-color-jade-550);
+            background: var(--shack-jade-550);
             color: white;
             padding: 2px 8px;
             border-radius: 12px;
@@ -94,7 +135,7 @@
             opacity: 0.85;
         }
         .installed-indicator {
-            color: var(--pico-color-jade-500);
+            color: var(--shack-jade-500);
             font-weight: 600;
         }
         .status-indicator {
@@ -105,10 +146,10 @@
             margin-right: 5px;
         }
         .status-enabled {
-            background: var(--pico-color-jade-350);
+            background: var(--shack-jade-350);
         }
         .status-disabled {
-            background: var(--pico-color-zinc-750);
+            background: var(--shack-zinc-750);
         }
         .integration-meta {
             font-size: 12px;
@@ -217,17 +258,17 @@
             border-radius: 50%;
         }
         .mqtt-status-connected {
-            background: var(--pico-color-jade-350);
+            background: var(--shack-jade-350);
         }
         .mqtt-status-disconnected {
-            background: var(--pico-color-red-500);
+            background: var(--shack-red-500);
         }
         .mqtt-status-connecting {
-            background: var(--pico-color-amber-500);
+            background: var(--shack-amber-500);
             animation: pulse 1.5s infinite;
         }
         .mqtt-status-error {
-            color: var(--pico-color-red-500);
+            color: var(--shack-red-500);
             cursor: help;
         }
         .htmx-request .htmx-indicator-text,

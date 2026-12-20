@@ -39,7 +39,7 @@
         <label for="{{ field.name }}">
             {{ field.label }}
             {% if field.required %}
-            <span class="pico-color-red-500">*</span>
+            <span class="text-red">*</span>
             {% endif %}
         </label>
 
@@ -124,11 +124,11 @@
         {% endif %}
 
         {% if errors.get(field.name) %}
-        <small class="pico-color-red-500">{{ errors[field.name] }}</small>
+        <small class="text-red">{{ errors[field.name] }}</small>
         {% endif %}
         {% endfor %}
     {% else %}
-        <p class="pico-color-muted">No configuration fields required for this step.</p>
+        <p class="text-muted">No configuration fields required for this step.</p>
     {% endif %}
 
     <div class="grid" style="margin-top: var(--pico-spacing); align-items: stretch;">

@@ -13,11 +13,10 @@ from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader
 
 from .const import (
+    BLADES_CSS_URL,
     ERROR_TRANSLATIONS,
     HTMX_SRI,
     HTMX_URL,
-    PICO_COLORS_URL,
-    PICO_CSS_URL,
 )
 from .schema import is_undefined, parse_schema
 from .translations import apply_field_translations, async_load_integration_translations
@@ -30,8 +29,7 @@ def render_template(template_dir: Path, template_name: str, **context) -> str:
     # Create environment with file system loader for template inheritance
     env = Environment(loader=FileSystemLoader(str(template_dir)))
 
-    context.setdefault("PICO_CSS_URL", PICO_CSS_URL)
-    context.setdefault("PICO_COLORS_URL", PICO_COLORS_URL)
+    context.setdefault("BLADES_CSS_URL", BLADES_CSS_URL)
     context.setdefault("HTMX_URL", HTMX_URL)
     context.setdefault("HTMX_SRI", HTMX_SRI)
 
@@ -235,8 +233,8 @@ def render_menu_step(
     <head>
         <title>{menu_title}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <link rel="stylesheet" href="{PICO_CSS_URL}">
-        <link rel="stylesheet" href="{PICO_COLORS_URL}">
+        <meta name="color-scheme" content="light dark">
+        <link rel="stylesheet" href="{BLADES_CSS_URL}">
         <script src="{HTMX_URL}" integrity="{HTMX_SRI}" crossorigin="anonymous"></script>
         <style>
             :root {{
@@ -317,8 +315,8 @@ def render_external_step(
     <head>
         <title>{title_prefix} {domain.title()}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <link rel="stylesheet" href="{PICO_CSS_URL}">
-        <link rel="stylesheet" href="{PICO_COLORS_URL}">
+        <meta name="color-scheme" content="light dark">
+        <link rel="stylesheet" href="{BLADES_CSS_URL}">
         <script src="{HTMX_URL}" integrity="{HTMX_SRI}" crossorigin="anonymous"></script>
         <style>
             :root {{
@@ -410,14 +408,14 @@ def render_custom_repos_list(
             is_installed = repo.get("installed", False)
 
             installed_badge = (
-                '<span class="pico-color-jade-500" style="font-weight: 600; margin-left: 10px;">\u2713 Installed</span>'
+                '<span class="text-jade" style="font-weight: 600; margin-left: 10px;">\u2713 Installed</span>'
                 if is_installed
                 else ""
             )
 
             if is_installed:
                 actions_html = (
-                    '<span class="pico-color-muted" style="font-size: 12px;">Remove integration first</span>'
+                    '<span class="text-muted" style="font-size: 12px;">Remove integration first</span>'
                 )
             else:
                 actions_html = (
@@ -440,7 +438,7 @@ def render_custom_repos_list(
                 '<div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem;">'
                 "<div>"
                 "<h3>" + name + "</h3>"
-                '<p class="pico-color-muted">' + description + "</p>"
+                '<p class="text-muted">' + description + "</p>"
                 '<div style="font-size: 12px; margin-top: 5px;">'
                 '<a href="'
                 + repo_url

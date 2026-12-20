@@ -1,7 +1,11 @@
 # Web Layer Architecture
 
 The web UI (`shim/web/`) is built with FastAPI and Jinja2 templates using a modular
-route structure:
+route structure. Styling comes from Blades CSS via CDN (`BLADES_CSS_URL`), the
+maintained successor to Pico CSS; it keeps the `--pico-*` custom properties the
+templates depend on. The small set of color utilities (`.text-muted`, `.text-jade`,
+…) is defined in `templates/base.html`, since Blades does not ship Pico's optional
+color-utility plugin.
 
 ```
 shim/web/

@@ -12,7 +12,7 @@
 </nav>
 
 <h1>GitHub Authentication</h1>
-<p class="pico-color-muted">
+<p class="text-muted">
   Shack calls the GitHub API (releases, tags, repository trees) to install and
   update integrations. Without a token those calls are rate-limited to
   <strong>60 requests/hour</strong>. Signing in with GitHub raises that to
@@ -33,7 +33,7 @@
       {% if rate_limit.invalid %}
       <div class="info-row">
         <span class="info-label">Token</span>
-        <span class="info-value pico-color-red-500">
+        <span class="info-value text-red">
           Invalid or revoked. Sign out and sign in again.
         </span>
       </div>

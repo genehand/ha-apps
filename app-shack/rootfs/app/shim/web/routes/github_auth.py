@@ -168,7 +168,7 @@ def _render_polling_fragment(
                 Open {verification_uri}
             </a>
         </p>
-        <p class="pico-color-muted" style="font-size: 0.85rem; margin: 0;">
+        <p class="text-muted" style="font-size: 0.85rem; margin: 0;">
             Code expires in {expires_in} seconds. Waiting for you to confirm...
         </p>
     </div>
